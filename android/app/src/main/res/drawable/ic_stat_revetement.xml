@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome small notification icon: 3-layer REVÊTEMENT coating emblem -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,3 L21,7.5 L12,12 L3,7.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M3,11 L12,15.5 L21,11 L21,13.4 L12,17.9 L3,13.4 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M3,15.5 L12,20 L21,15.5 L21,17.9 L12,22.4 L3,17.9 Z" />
+</vector>

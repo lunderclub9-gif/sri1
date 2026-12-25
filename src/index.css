@@ -1,0 +1,437 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --font-display: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Manrope', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Default tokens — NOIR IMPÉRIAL (Deep Charcoal, Burgundy & Magenta Glass) */
+  --bg-canvas: #08070B;
+  --bg-nav: rgba(16, 12, 20, 0.90);
+  --bg-nav-glass: rgba(14, 10, 18, 0.78);
+  --bg-panel: rgba(27, 19, 30, 0.76);
+  --bg-panel-elevated: rgba(45, 25, 41, 0.80);
+  --bg-input: rgba(12, 9, 16, 0.86);
+  --border-subtle: rgba(230, 190, 211, 0.12);
+  --border-strong: rgba(230, 190, 211, 0.24);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 18px 44px -28px rgba(0, 0, 0, 0.92), 0 0 26px -20px rgba(196, 59, 125, 0.42);
+  --shadow-hover: 0 22px 52px -28px rgba(0, 0, 0, 0.96), 0 0 0 1px rgba(215, 75, 139, 0.26), 0 0 34px -18px rgba(194, 49, 119, 0.50);
+  --text-primary: #F5EFF1;
+  --text-secondary: #BBAAB2;
+  --text-muted: #938088;
+  --accent: #A51E50;
+  --accent-hover: #C02A65;
+  --accent-soft: rgba(165, 30, 80, 0.22);
+  --accent-text: #F09ABD;
+  --accent-on: #FBF7F8;
+  --chart-secondary: #8A767E;
+  --chart-tertiary: #D2B17C;
+  --success: #35B073;
+  --success-soft: rgba(53, 176, 115, 0.15);
+  --warning: #E09A34;
+  --warning-soft: rgba(224, 154, 52, 0.16);
+  --danger: #E55362;
+  --danger-soft: rgba(229, 83, 98, 0.16);
+  --chart-grid: rgba(245, 236, 239, 0.08);
+  --chart-tick: #A8949D;
+  --tooltip-bg: #161015;
+  --tooltip-border: rgba(245, 236, 239, 0.18);
+  --tooltip-text: #F5EFF1;
+
+  --rvt-burgundy: #941B4B;
+  --rvt-magenta: #C43B7D;
+  --rvt-charcoal: #08070B;
+}
+
+.dark {
+  /* Dark theme tokens — NOIR IMPÉRIAL (Deep Charcoal, Burgundy & Magenta Glass) */
+  --bg-canvas: #08070B;
+  --bg-nav: rgba(16, 12, 20, 0.90);
+  --bg-nav-glass: rgba(14, 10, 18, 0.78);
+  --bg-panel: rgba(27, 19, 30, 0.76);
+  --bg-panel-elevated: rgba(45, 25, 41, 0.80);
+  --bg-input: rgba(12, 9, 16, 0.86);
+  --border-subtle: rgba(230, 190, 211, 0.12);
+  --border-strong: rgba(230, 190, 211, 0.24);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 18px 44px -28px rgba(0, 0, 0, 0.92), 0 0 26px -20px rgba(196, 59, 125, 0.42);
+  --shadow-hover: 0 22px 52px -28px rgba(0, 0, 0, 0.96), 0 0 0 1px rgba(215, 75, 139, 0.26), 0 0 34px -18px rgba(194, 49, 119, 0.50);
+  --text-primary: #F5EFF1;
+  --text-secondary: #BBAAB2;
+  --text-muted: #938088;
+  --accent: #A51E50;
+  --accent-hover: #C02A65;
+  --accent-soft: rgba(165, 30, 80, 0.22);
+  --accent-text: #F09ABD;
+  --accent-on: #FBF7F8;
+  --chart-secondary: #8A767E;
+  --chart-tertiary: #D2B17C;
+  --success: #35B073;
+  --success-soft: rgba(53, 176, 115, 0.15);
+  --warning: #E09A34;
+  --warning-soft: rgba(224, 154, 52, 0.16);
+  --danger: #E55362;
+  --danger-soft: rgba(229, 83, 98, 0.16);
+  --chart-grid: rgba(245, 236, 239, 0.08);
+  --chart-tick: #A8949D;
+  --tooltip-bg: #161015;
+  --tooltip-border: rgba(245, 236, 239, 0.18);
+  --tooltip-text: #F5EFF1;
+}
+
+@layer base {
+  html, body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-body);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button, a, input, select, textarea {
+    outline: none;
+  }
+
+  :where(button, a, input, select, textarea, [role="button"]):focus-visible {
+    outline: 2px solid var(--accent-hover);
+    outline-offset: 2px;
+  }
+}
+
+::selection {
+  background: rgba(165, 30, 80, 0.32);
+  color: #fff7fb;
+}
+
+.font-display { font-family: var(--font-display); }
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.tabular-nums { font-variant-numeric: tabular-nums; }
+
+/* Ambient backdrop — crisp porcelain in light mode, NOIR IMPÉRIAL in dark mode */
+body {
+  min-height: 100vh;
+  background-image: radial-gradient(ellipse at 12% 0%, rgba(122, 22, 43, 0.04), transparent 36%);
+}
+
+.dark body {
+  background-color: #08070B;
+  background-image:
+    radial-gradient(ellipse at 10% 0%, rgba(148, 27, 75, 0.20), transparent 34%),
+    radial-gradient(ellipse at 90% 14%, rgba(116, 42, 117, 0.14), transparent 32%),
+    radial-gradient(ellipse at 50% 100%, rgba(116, 28, 58, 0.09), transparent 44%);
+  background-attachment: fixed;
+}
+
+/* Unified surface cards */
+.surface-card {
+  position: relative;
+  border-radius: 20px;
+  box-shadow: var(--shadow-card);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.surface-card-interactive:hover {
+  border-color: color-mix(in srgb, var(--accent-hover) 38%, var(--border-subtle));
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-2px);
+}
+
+.dark .surface-card {
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid rgba(226, 174, 204, 0.13);
+  background: linear-gradient(145deg, rgba(39, 26, 42, 0.84), rgba(17, 13, 22, 0.88));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.dark .surface-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(242, 194, 220, 0.18), transparent);
+}
+
+.dark .surface-card::after {
+  content: "";
+  position: absolute;
+  inset: auto -18% -72% 38%;
+  height: 72%;
+  pointer-events: none;
+  background: radial-gradient(ellipse, rgba(148, 27, 75, 0.085), transparent 68%);
+  opacity: 0.75;
+}
+
+.dark .surface-card-interactive:hover {
+  border-color: rgba(224, 104, 158, 0.44);
+  box-shadow: var(--shadow-hover);
+}
+
+/* Desktop shell chrome */
+.dark aside {
+  background: linear-gradient(180deg, rgba(22, 15, 25, 0.94), rgba(12, 10, 16, 0.92));
+  border-right: 1px solid rgba(221, 151, 190, 0.12);
+  box-shadow: 18px 0 60px -42px rgba(0, 0, 0, 0.9), inset -1px 0 rgba(255, 255, 255, 0.025);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.dark header,
+.dark footer {
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.dark main {
+  background: radial-gradient(ellipse at 78% 2%, rgba(180, 42, 112, 0.075), transparent 34%);
+}
+
+@media (min-width: 1280px) {
+  main {
+    scrollbar-gutter: stable;
+  }
+}
+
+/* Tables */
+main table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+main table thead th {
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 10px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+main table tbody td {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+main table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+main table tbody tr:hover {
+  background: rgba(122, 22, 43, 0.04);
+}
+
+.dark main table thead {
+  background: linear-gradient(90deg, rgba(117, 34, 76, 0.20), rgba(75, 39, 88, 0.10));
+}
+
+.dark main table thead th {
+  color: #DFC0D0;
+}
+
+.dark main table tbody tr:hover {
+  background: linear-gradient(90deg, rgba(153, 42, 91, 0.11), rgba(88, 43, 105, 0.06));
+}
+
+/* Forms & controls */
+main input,
+main select,
+main textarea {
+  border-radius: 13px;
+}
+
+.dark input:not([type="checkbox"]):not([type="radio"]),
+.dark select,
+.dark textarea {
+  border-color: rgba(220, 177, 202, 0.16);
+  background: linear-gradient(145deg, rgba(17, 12, 21, 0.88), rgba(28, 17, 30, 0.82));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.035) inset;
+}
+
+.dark input:focus,
+.dark select:focus,
+.dark textarea:focus {
+  border-color: rgba(218, 91, 151, 0.72);
+  box-shadow: 0 0 0 3px rgba(177, 44, 105, 0.14), 0 0 22px -14px rgba(224, 82, 151, 0.65);
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: rgba(184, 163, 177, 0.56);
+}
+
+.dark main button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+/* Dialogs */
+.dark [role="dialog"] > div {
+  border: 1px solid rgba(226, 174, 204, 0.17);
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(35, 23, 39, 0.97), rgba(14, 11, 18, 0.98));
+  box-shadow: 0 28px 90px -28px rgba(0, 0, 0, 0.96), 0 0 48px -30px rgba(199, 53, 125, 0.42);
+  backdrop-filter: blur(24px);
+}
+
+/* Charts */
+.dark .recharts-cartesian-grid line {
+  stroke: rgba(223, 190, 211, 0.10);
+}
+.dark .recharts-text {
+  fill: rgba(231, 218, 229, 0.72);
+}
+
+/* Global visible dark scrollbars (Firefox + Chromium/WebView2/Windows/Android) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(180, 92, 136, 0.52) rgba(10, 8, 14, 0.58);
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-track { background: rgba(10, 8, 14, 0.58); }
+::-webkit-scrollbar-thumb {
+  background: rgba(168, 86, 128, 0.48);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(208, 92, 150, 0.72);
+  background-clip: padding-box;
+}
+.dark ::-webkit-scrollbar-track {
+  background: rgba(10, 8, 14, 0.62);
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(180, 92, 136, 0.52);
+  background-clip: padding-box;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(218, 98, 158, 0.78);
+  background-clip: padding-box;
+}
+
+@media (max-width: 720px) {
+  .surface-card { border-radius: 17px; }
+}
+
+@media (max-width: 640px) {
+  .dark .surface-card {
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 12px 32px -25px rgba(0, 0, 0, 0.92);
+  }
+}
+
+@media print {
+  body { background: #fff !important; color: #000 !important; }
+  .no-print { display: none !important; }
+  .print-area {
+    border: none !important;
+    background: #fff !important;
+    color: #000 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+  .surface-card-interactive:hover {
+    transform: none !important;
+  }
+}
+
+
+/* Native controls (especially select option popups) must match the dark UI. */
+:root {
+  color-scheme: dark;
+}
+
+select,
+input,
+textarea {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  color: #F5EFF1 !important;
+  background-color: #1B131E !important;
+}
+
+select option:checked,
+select option:hover,
+select option:focus {
+  color: #FFFFFF !important;
+  background-color: #7A1B46 !important;
+}
+
+select {
+  accent-color: #C43B7D;
+  color-scheme: dark;
+}
+
+select option:checked {
+  color: #FFFFFF;
+  background-color: #7A1B46;
+}
+
+select option:disabled {
+  color: #938088;
+}
+
+
+/* Chromium/WebView2 customizable select picker: render the opened option panel
+   inside the app theme instead of the operating-system white native popup. */
+@supports (appearance: base-select) {
+  select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    color: #F5EFF1;
+    background: var(--bg-input);
+    border-color: var(--border-strong);
+  }
+
+  select::picker(select) {
+    color: #F5EFF1;
+    background: #1B131E;
+    border: 1px solid rgba(196, 59, 125, 0.55);
+    border-radius: 0.75rem;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+    padding: 0.3rem;
+  }
+
+  select option {
+    color: #F5EFF1;
+    background: #1B131E;
+    border-radius: 0.45rem;
+    padding: 0.65rem 0.8rem;
+  }
+
+  select option:checked,
+  select option:hover,
+  select option:focus {
+    color: #FFFFFF;
+    background: #7A1B46;
+  }
+
+  select::picker-icon {
+    color: #F09ABD;
+  }
+}

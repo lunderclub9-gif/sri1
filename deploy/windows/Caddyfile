@@ -1,0 +1,65 @@
+# Reverse proxy HTTPS leger (Caddy pour Windows) — REVETEMENT ERP
+#
+# Architecture recommandee :
+#   Internet (4G/5G / Wi-Fi externe) -> Routeur (port 443 + optionnel 80 ACME)
+#     -> Caddy Windows (HTTPS public, TLS automatique Let's Encrypt / ZeroSSL)
+#     -> Node.js REVETEMENT ERP ecoute UNIQUEMENT sur 127.0.0.1:3000
+#
+# IMPORTANT :
+# - Remplacer erp.votre-domaine.exemple par votre vrai nom de domaine ou DDNS.
+# - Configurer dans .env :
+#     REVETEMENT_HOST=127.0.0.1
+#     REVETEMENT_PORT=3000
+#     REVETEMENT_TRUST_PROXY=loopback
+#     REVETEMENT_COOKIE_SAMESITE=lax
+#     REVETEMENT_ALLOWED_ORIGINS=https://erp.votre-domaine.exemple
+# - Ne JAMAIS exposer directement le port 3000, SQLite, SMB (445), RDP (3389) ou FTP (21).
+
+{
+	# Optionnel : adresse e-mail pour les alertes d'expiration TLS
+	# email admin@votre-domaine.exemple
+	admin off
+}
+
+erp.votre-domaine.exemple {
+	# Compression adaptee aux liaisons ADSL montantes limitees
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Limite de taille coerente avec le backend (pieces jointes <= 10 Mo + overhead base64)
+	request_body {
+		max_size 16MB
+	}
+
+	reverse_proxy 127.0.0.1:3000 {
+		health_uri /api/health
+		health_interval 30s
+		health_timeout 5s
+
+		# Caddy transmet automatiquement X-Forwarded-For et X-Forwarded-Proto.
+		# On transmet explicitement le Host canonique au backend.
+		header_up X-Forwarded-Host {host}
+
+		transport http {
+			keepalive 30s
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
+
+	# Journalisation legere (rotation automatique pour preserver le disque)
+	log {
+		output file C:\RevetementData\logs\caddy-access.log {
+			roll_size 5mb
+			roll_keep 3
+		}
+		format console
+	}
+}

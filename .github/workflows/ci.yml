@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  erp-verify:
+    name: Web & Server Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npx --yes npm@10.9.9 ci
+      - run: npm audit --omit=dev
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run migrate:supabase -- --dry-run
+      - name: Validate Tauri config JSON
+        run: node -e "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')); console.log('tauri.conf.json valid');"
+
+  android-verify:
+    name: Android Unit Tests & Debug Build (CI Only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Configure Android SDK (cmdline-tools, platform 35, build-tools 35.0.0)
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "Installing Android cmdline-tools (11076708) into $SDK_ROOT/cmdline-tools/latest..."
+            TMP_ZIP="$(mktemp /tmp/cmdline-tools.XXXXXX.zip)"
+            TMP_DIR="$(mktemp -d /tmp/cmdline-tools.XXXXXX)"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            unzip -q "$TMP_ZIP" -d "$TMP_DIR"
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv "$TMP_DIR/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf "$TMP_ZIP" "$TMP_DIR"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+          test -f "$SDK_ROOT/platforms/android-35/android.jar"
+          test -x "$SDK_ROOT/build-tools/35.0.0/apksigner"
+      - name: Run Android unit tests
+        working-directory: android
+        run: |
+          set -euo pipefail
+          for attempt in 1 2; do
+            if gradle testDebugUnitTest --no-daemon --max-workers=2 --stacktrace | tee test-output.log; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 1 ]; then
+              echo "Gradle unit test attempt 1 failed; retrying in 20s..."
+              sleep 20
+            fi
+          done
+          echo "=== Last 120 lines of Gradle output ==="
+          tail -n 120 test-output.log
+          exit 1
+      - name: Publish Android unit test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: revetement-android-unit-test-reports
+          path: android/app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Build debug APK (CI verification only, never released)
+        working-directory: android
+        run: |
+          set -euo pipefail
+          gradle assembleDebug --no-daemon --max-workers=2
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
+          sha256sum "$APK"
+      - name: Upload debug APK artifact (CI only — NOT for release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: revetement-android-debug-ci-only
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-install-build:
+    name: Windows x64 Clean Install & Build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies with pinned npm
+        shell: pwsh
+        run: npx.cmd --yes npm@10.9.9 ci
+      - name: Restore Windows native optional dependencies omitted from the cross-platform lockfile
+        shell: pwsh
+        run: npx.cmd --yes npm@10.9.9 install --no-save --include=optional --no-audit --no-fund @rolldown/binding-win32-x64-msvc@1.5.1 @tailwindcss/oxide-win32-x64-msvc@4.3.5 lightningcss-win32-x64-msvc@1.33.0 @rollup/rollup-win32-x64-msvc@4.71.1 @typescript/typescript-win32-x64@7.1.2
+      - name: Verify Windows native build dependencies
+        shell: pwsh
+        run: |
+          node -e "const fs = require('node:fs'); for (const p of ['@rolldown/binding-win32-x64-msvc','@tailwindcss/oxide-win32-x64-msvc','lightningcss-win32-x64-msvc','@rollup/rollup-win32-x64-msvc']) { console.log(p + ': ' + require.resolve(p)); } const ts = JSON.parse(fs.readFileSync('node_modules/@typescript/typescript-win32-x64/package.json', 'utf8')); if (ts.version !== '7.1.2') throw new Error('Unexpected native TypeScript version: ' + ts.version); console.log('@typescript/typescript-win32-x64: ' + ts.version);"
+      - name: TypeScript check
+        shell: pwsh
+        run: npm.cmd run lint
+      - name: Production build
+        shell: pwsh
+        run: npm.cmd run build

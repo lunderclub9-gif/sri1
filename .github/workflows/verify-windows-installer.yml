@@ -1,0 +1,74 @@
+name: Verify Windows Installer (no release)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'src-tauri/**'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/verify-windows-installer.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'src-tauri/**'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/verify-windows-installer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-installer:
+    name: Build Windows NSIS installer (verification only)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies with pinned npm
+        shell: pwsh
+        run: npx.cmd --yes npm@10.9.9 ci
+      - name: Restore Windows native optional dependencies omitted from the cross-platform lockfile
+        shell: pwsh
+        run: npx.cmd --yes npm@10.9.9 install --no-save --include=optional --no-audit --no-fund @rolldown/binding-win32-x64-msvc@1.5.1 @tailwindcss/oxide-win32-x64-msvc@4.3.5 lightningcss-win32-x64-msvc@1.33.0 @rollup/rollup-win32-x64-msvc@4.71.1 @typescript/typescript-win32-x64@7.1.2
+      - name: TypeScript check
+        run: npm run lint
+      - name: Run application tests
+        run: npm test
+      - name: Build production frontend and server
+        run: npm run build
+      - name: Build Tauri NSIS installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --bundles nsis
+      - name: Verify installer and compute SHA-256
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*.exe" |
+            Where-Object { $_.Name -like "*$version*x64-setup.exe" } |
+            Select-Object -First 1
+          if (-not $exe) { throw "Aucun installeur NSIS x64 trouvé pour la version $version." }
+          if ($exe.Length -le 1MB) { throw "L'installeur généré paraît anormalement petit ($($exe.Length) octets)." }
+          $hash = Get-FileHash -Path $exe.FullName -Algorithm SHA256
+          Write-Host "Installer: $($exe.Name) ($([math]::Round($exe.Length / 1MB, 2)) Mo)"
+          Write-Host "$($hash.Hash)  $($exe.Name)"
+      - name: Upload verification artifact (not a public release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: revetement-windows-installer-verification
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

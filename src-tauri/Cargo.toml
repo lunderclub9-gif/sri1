@@ -1,0 +1,18 @@
+[package]
+name = "revetement-erp"
+version = "1.4.2"
+description = "Application desktop legere REVETEMENT ERP (connectee au serveur central)"
+authors = ["REVETEMENT"]
+edition = "2021"
+
+[lib]
+name = "revetement_erp_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

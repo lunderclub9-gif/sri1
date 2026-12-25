@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>REVÊTEMENT — ERP</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #08070b;
+        --panel: rgba(23, 18, 28, 0.78);
+        --panel-highlight: rgba(255, 255, 255, 0.08);
+        --border: rgba(240, 154, 189, 0.14);
+        --border-strong: rgba(240, 154, 189, 0.28);
+        --text: #f7f0f4;
+        --muted: #b8a8b3;
+        --subtle: #8f7d89;
+        --accent: #941b4b;
+        --accent-bright: #c02a65;
+        --accent-text: #f09abd;
+        --gold: #d4b27d;
+        --danger: #e66d83;
+        --ok: #62be91;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background:
+          radial-gradient(620px circle at 18% 12%, rgba(165, 30, 80, 0.22), transparent 58%),
+          radial-gradient(560px circle at 88% 85%, rgba(148, 27, 75, 0.16), transparent 62%),
+          linear-gradient(180deg, #0d0911 0%, var(--bg) 52%, #050408 100%);
+        color: var(--text);
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        padding: 24px;
+        overflow: hidden;
+      }
+      .shell {
+        position: relative;
+        width: 100%;
+        max-width: 460px;
+      }
+      .card {
+        position: relative;
+        background: var(--panel);
+        backdrop-filter: blur(24px);
+        -webkit-backdrop-filter: blur(24px);
+        border: 1px solid var(--border);
+        border-radius: 26px;
+        padding: 38px 34px 30px;
+        box-shadow:
+          0 32px 72px rgba(0, 0, 0, 0.68),
+          0 0 0 1px rgba(255, 255, 255, 0.03) inset,
+          0 1px 0 var(--panel-highlight) inset;
+        text-align: center;
+      }
+      .badge-top {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 12px;
+        margin-bottom: 18px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(148, 27, 75, 0.16);
+        color: var(--accent-text);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--accent-text);
+        box-shadow: 0 0 8px rgba(240, 154, 189, 0.75);
+      }
+      .brand-mark {
+        width: 64px;
+        height: 64px;
+        margin: 0 auto 16px;
+        display: block;
+        filter: drop-shadow(0 12px 24px rgba(148, 27, 75, 0.42));
+      }
+      h1 {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+        color: var(--text);
+      }
+      .tagline {
+        margin: 7px 0 0;
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.19em;
+        color: var(--accent-text);
+      }
+      .divider {
+        height: 1px;
+        margin: 24px 0 0;
+        background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+      }
+      .state-block {
+        margin-top: 22px;
+      }
+      .spinner-ring {
+        width: 34px;
+        height: 34px;
+        margin: 0 auto 14px;
+        border: 2.5px solid rgba(240, 154, 189, 0.18);
+        border-top-color: var(--accent-text);
+        border-right-color: var(--accent-bright);
+        border-radius: 50%;
+        animation: spin 0.85s linear infinite;
+      }
+      @keyframes spin {
+        to { transform: rotate(360deg); }
+      }
+      .progress-track {
+        width: 100%;
+        height: 3px;
+        margin-top: 16px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.06);
+        overflow: hidden;
+      }
+      .progress-bar {
+        width: 42%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--accent), var(--accent-text));
+        animation: slide 1.4s ease-in-out infinite;
+      }
+      @keyframes slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
+      }
+      .message {
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+      .message.err {
+        color: var(--danger);
+      }
+      .message.ok {
+        color: var(--ok);
+      }
+      .error-box {
+        padding: 14px 16px;
+        border-radius: 14px;
+        border: 1px solid rgba(230, 109, 131, 0.35);
+        background: rgba(90, 20, 38, 0.28);
+      }
+      .actions {
+        display: flex;
+        gap: 10px;
+        margin-top: 20px;
+      }
+      button {
+        flex: 1;
+        padding: 12px 16px;
+        border-radius: 13px;
+        border: 1px solid transparent;
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      }
+      button:active:not(:disabled) { transform: scale(0.985); }
+      button.primary {
+        background: linear-gradient(135deg, var(--accent) 0%, var(--accent-bright) 100%);
+        color: var(--text);
+        box-shadow: 0 10px 24px -10px rgba(192, 42, 101, 0.65);
+      }
+      button.primary:hover:not(:disabled) {
+        background: linear-gradient(135deg, #a82055 0%, #d43272 100%);
+      }
+      button.secondary {
+        background: rgba(255, 255, 255, 0.04);
+        border-color: var(--border-strong);
+        color: var(--text);
+      }
+      button.secondary:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.08);
+      }
+      button:disabled { opacity: 0.58; cursor: wait; }
+      button:focus-visible, input[type="url"]:focus-visible {
+        outline: 2px solid var(--accent-text);
+        outline-offset: 2px;
+      }
+      .admin-panel {
+        display: none;
+        margin-top: 22px;
+        padding-top: 18px;
+        border-top: 1px solid var(--border);
+        text-align: left;
+      }
+      .admin-panel.visible { display: block; }
+      .admin-note {
+        margin: 0 0 12px;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text);
+        margin-bottom: 6px;
+      }
+      input[type="url"] {
+        width: 100%;
+        padding: 11px 13px;
+        border-radius: 12px;
+        border: 1px solid var(--border-strong);
+        background: rgba(8, 7, 11, 0.72);
+        color: var(--text);
+        font-size: 13.5px;
+      }
+      .hidden { display: none; }
+      .footer-meta {
+        margin: 22px 0 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 11px;
+        color: var(--subtle);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .spinner-ring, .progress-bar { animation: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="card">
+        <div class="badge-top">
+          <span class="dot" aria-hidden="true"></span>
+          <span>Poste Windows ERP</span>
+        </div>
+
+        <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="18" fill="#210E1A" stroke="rgba(240,154,189,0.28)" stroke-width="1.2" />
+          <path d="M32 39L50 30V35L32 44L14 35V30L32 39Z" fill="#7A173B" />
+          <path d="M32 32L50 23V28L32 37L14 28V23L32 32Z" fill="#C02A65" />
+          <path d="M32 16L50 25L32 34L14 25L32 16Z" fill="#F7F0F4" />
+          <path d="M32 21.5L40 25.5L32 29.5L24 25.5L32 21.5Z" fill="#F09ABD" />
+          <path d="M32 44L50 35V39.5L32 48.5L14 39.5V35L32 44Z" fill="#4A0D25" />
+        </svg>
+
+        <h1>REVÊTEMENT</h1>
+        <p class="tagline">PEINTURE · DÉCORATION · PROTECTION</p>
+
+        <div class="divider" aria-hidden="true"></div>
+
+        <section id="loadingSection" class="state-block" aria-live="polite">
+          <div class="spinner-ring" aria-hidden="true"></div>
+          <p id="loadingMsg" class="message">Ouverture sécurisée de votre espace entreprise…</p>
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-bar"></div>
+          </div>
+        </section>
+
+        <section id="errorSection" class="state-block hidden" aria-live="assertive">
+          <div class="error-box">
+            <p id="errorMsg" class="message err">
+              Connexion au service indisponible. Vérifiez votre connexion Internet et réessayez.
+            </p>
+          </div>
+          <div class="actions">
+            <button id="retryBtn" type="button" class="primary">Réessayer</button>
+          </div>
+        </section>
+
+        <!-- Displayed on first launch (when no server URL is saved) or in maintenance mode (?configure=1) -->
+        <section id="adminPanel" class="admin-panel">
+          <p class="admin-note">
+            Connectez ce poste Windows au serveur REVÊTEMENT ERP de votre entreprise (HTTPS distant ou adresse locale).
+          </p>
+          <label for="serverUrl">Adresse du serveur entreprise</label>
+          <input id="serverUrl" type="url" placeholder="https://erp.votre-entreprise.dz" required />
+          <div class="actions">
+            <button id="resetDefaultBtn" type="button" class="secondary">Serveur local</button>
+            <button id="saveAdminBtn" type="button" class="primary">Vérifier et enregistrer</button>
+          </div>
+          <p id="adminStatus" class="message" style="margin-top: 12px; font-size: 12px;"></p>
+        </section>
+
+        <div class="footer-meta">
+          <span>Gestion d’entreprise</span>
+          <span>Connexion chiffrée HTTPS</span>
+        </div>
+      </div>
+    </main>
+
+    <script src="./launcher.js"></script>
+  </body>
+</html>

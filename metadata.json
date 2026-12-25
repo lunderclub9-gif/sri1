@@ -1,0 +1,6 @@
+{
+  "name": "REVÊTEMENT — ERP & Compagnon Mobile",
+  "description": "Plateforme de gestion d'entreprise pour le traitement de surfaces et revêtements industriels : Résine, Époxy, Sablage, Peinture industrielle et Ponçage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,49 @@
+{
+  "name": "react-example",
+  "private": true,
+  "version": "1.4.2",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.mjs",
+    "start": "node dist/server.mjs",
+    "preview": "vite preview",
+    "test": "tsx --test src/domain/finance.test.ts src/domain/workflow.test.ts src/domain/rbac.test.ts src/domain/sync.test.ts src/domain/reminders.test.ts src/domain/navigation.test.ts src/domain/collectionTools.test.ts src/domain/admin.test.ts src/domain/accounting.test.ts src/domain/algerianTax.test.ts src/domain/payroll.test.ts server/tests/integration.test.ts server/tests/excel-security.test.ts server/tests/clean-install.test.ts server/tests/remote-security.test.ts server/tests/stability-security.test.ts server/tests/business-transformation.test.ts server/tests/notifications.test.ts server/tests/offline-sync.test.ts server/tests/admin-users.test.ts server/tests/enterprise-accounting-tax.test.ts server/tests/multi-company-isolation.test.ts server/tests/offline-recovery.test.ts server/tests/erp-integration-payroll.test.ts server/tests/full-business-scenario.test.ts server/tests/desktop-cors.test.ts server/tests/license.test.ts server/tests/documents-atomic.test.ts",
+    "migrate:supabase": "tsx server/scripts/migrate-sqlite-to-supabase.ts",
+    "clean": "rm -rf dist server.js",
+    "lint": "tsc --noEmit",
+    "reset:demo-data": "tsx server/scripts/reset-demo-workspace.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "dotenv": "^17.2.3",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.2",
+    "lucide-react": "^0.546.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "recharts": "^3.11.3",
+    "vite": "^8.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "esbuild": "^0.28.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5",
+      "uuid": "11.1.1"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "REVÊTEMENT ERP",
+  "version": "1.4.2",
+  "identifier": "dz.revetement.erp",
+  "build": { "frontendDist": "./launcher" },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [{
+      "title": "REVÊTEMENT — ERP Bureau",
+      "userAgent": "REVETEMENT-ERP/1.4.2",
+      "width": 1360,
+      "height": 840,
+      "minWidth": 1024,
+      "minHeight": 640,
+      "resizable": true,
+      "center": true
+    }],
+    "security": {
+      "csp": "default-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "../public/pwa-512x512.png"],
+    "shortDescription": "ERP REVÊTEMENT — Traitement de surfaces et revêtements industriels",
+    "longDescription": "Client bureau léger Windows 11 connecté au serveur central REVÊTEMENT ERP.",
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": { "installMode": "currentUser", "languages": ["French"], "displayLanguageSelector": false }
+    }
+  }
+}

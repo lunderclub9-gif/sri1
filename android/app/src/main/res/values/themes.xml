@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Revetement" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/rvt_canvas</item>
+        <item name="android:statusBarColor">@color/rvt_canvas</item>
+        <item name="android:navigationBarColor">@color/rvt_nav</item>
+        <item name="android:colorPrimary">@color/rvt_accent</item>
+        <item name="android:colorAccent">@color/rvt_accent_text</item>
+    </style>
+</resources>

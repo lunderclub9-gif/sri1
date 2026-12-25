@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E1016"/>
+      <stop offset="100%" stop-color="#0B080A"/>
+    </linearGradient>
+    <linearGradient id="wine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B82B4A"/>
+      <stop offset="100%" stop-color="#6F1428"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="18" y="18" width="476" height="476" rx="96" fill="none" stroke="#B82B4A" stroke-opacity="0.28" stroke-width="5"/>
+  <!-- Three stacked coating layers — Peinture · Décoration · Protection -->
+  <path d="M256 116L402 194L256 272L110 194L256 116Z" fill="url(#wine)"/>
+  <path d="M110 258L256 336L402 258" fill="none" stroke="#D9788D" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.92"/>
+  <path d="M110 322L256 400L402 322" fill="none" stroke="#F5EFF1" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.78"/>
+</svg>

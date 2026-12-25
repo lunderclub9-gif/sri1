@@ -1,0 +1,40 @@
+# Dependencies & builds
+node_modules/
+/build/
+/dist/
+/dev-dist/
+/coverage/
+src-tauri/target/
+android/**/build/
+android/.gradle/
+android/local.properties
+
+# Logs & OS metadata
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+# Secrets & signing credentials
+.env*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+/secrets/
+
+# Local runtime data, SQLite databases, uploads & backups (root-anchored so android/.../data/ is NOT ignored)
+/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.bak
+/uploads/
+/backups/
