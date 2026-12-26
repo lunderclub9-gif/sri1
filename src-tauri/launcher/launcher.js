@@ -76,7 +76,13 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
+      const headers = {};
+      const host = parsed.hostname.toLowerCase();
+      if (host === 'zrok.io' || host.endsWith('.zrok.io')) {
+        headers['skip_zrok_interstitial'] = '1';
+      }
       const res = await fetch(parsed.url + '/api/health', {
+        headers,
         signal: controller.signal,
         cache: 'no-store',
         credentials: 'omit',
