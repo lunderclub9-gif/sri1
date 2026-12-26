@@ -66,6 +66,20 @@ All business logic, calculations, monitoring checks, and reporting are **100% de
 
 ---
 
+## Release Deployment Configuration
+
+Official Windows and Android release builds read the customer server URL from the GitHub Actions repository variable `REVETEMENT_DEFAULT_SERVER_URL`.
+
+- Set it to the public HTTPS origin for the server that this specific distribution should use (for example, `https://erp.example.com`).
+- The generated Windows installer and Android APK start with that server preconfigured and probe `/api/health` automatically.
+- A user can still change the saved server later through the supported administration/settings flow.
+- If you intentionally build locally without this variable, first-run server setup remains available.
+- This URL is public client configuration, not a secret. Never put zrok account tokens, passwords, or private keys in it.
+
+Use a separate value for each customer deployment. Do not distribute multiple independent companies against one shared SQLite database.
+
+---
+
 ## Getting Started
 
 ### Prerequisites
