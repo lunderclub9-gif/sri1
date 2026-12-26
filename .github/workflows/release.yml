@@ -22,6 +22,28 @@ jobs:
       should_release: ${{ steps.version.outputs.should_release }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate deployment default server URL
+        env:
+          REVETEMENT_DEFAULT_SERVER_URL: ${{ vars.REVETEMENT_DEFAULT_SERVER_URL }}
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'NODE'
+          const value = process.env.REVETEMENT_DEFAULT_SERVER_URL || '';
+          if (!value.trim()) {
+            console.error('::error::Set the repository Actions variable REVETEMENT_DEFAULT_SERVER_URL to the customer HTTPS ERP server URL.');
+            process.exit(1);
+          }
+          let parsed;
+          try { parsed = new URL(value); } catch {
+            console.error('::error::REVETEMENT_DEFAULT_SERVER_URL is not a valid absolute URL.');
+            process.exit(1);
+          }
+          if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+            console.error('::error::REVETEMENT_DEFAULT_SERVER_URL must be a clean HTTPS origin (no credentials, query, or fragment).');
+            process.exit(1);
+          }
+          console.log('Deployment default server URL validated:', parsed.origin);
+          NODE
       - name: Check package, Tauri, Rust and Android versions
         id: version
         shell: bash
@@ -104,6 +126,8 @@ jobs:
     if: needs.verify-version.outputs.should_release == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      REVETEMENT_DEFAULT_SERVER_URL: ${{ vars.REVETEMENT_DEFAULT_SERVER_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -118,6 +142,22 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Configure bundled default server URL
+        shell: pwsh
+        run: |
+          $value = [string]$env:REVETEMENT_DEFAULT_SERVER_URL
+          $parsed = $null
+          if (-not [Uri]::TryCreate($value, [UriKind]::Absolute, [ref]$parsed) -or $parsed.Scheme -ne "https") {
+            throw "REVETEMENT_DEFAULT_SERVER_URL must be a valid HTTPS URL."
+          }
+          $json = ConvertTo-Json -InputObject $value -Compress
+          $source = "window.REVETEMENT_DEFAULT_SERVER_URL = $json;" + [Environment]::NewLine
+          [System.IO.File]::WriteAllText(
+            (Join-Path $PWD "src-tauri/launcher/config.js"),
+            $source,
+            (New-Object System.Text.UTF8Encoding($false))
+          )
+          Write-Host "Configured Windows launcher for $($parsed.GetLeftPart([System.UriPartial]::Authority))"
       - name: Upload production server update bundle
         uses: actions/upload-artifact@v4
         with:
@@ -161,6 +201,8 @@ jobs:
     if: needs.verify-version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      REVETEMENT_DEFAULT_SERVER_URL: ${{ vars.REVETEMENT_DEFAULT_SERVER_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
