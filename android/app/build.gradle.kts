@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val configuredDefaultServerUrl = providers.environmentVariable("REVETEMENT_DEFAULT_SERVER_URL").orElse("").get()
+val escapedDefaultServerUrl = configuredDefaultServerUrl
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "dz.revetement.companion"
     compileSdk = 35
@@ -14,6 +19,7 @@ android {
         targetSdk = 35
         versionCode = 142
         versionName = "1.4.2"
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"$escapedDefaultServerUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -54,7 +60,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 tasks.register("verifyReleaseSigning") {
