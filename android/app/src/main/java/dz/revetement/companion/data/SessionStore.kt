@@ -1,6 +1,7 @@
 package dz.revetement.companion.data
 
 import android.content.Context
+import dz.revetement.companion.BuildConfig
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
@@ -10,8 +11,9 @@ import androidx.security.crypto.MasterKey
  */
 class SessionStore(context: Context) {
     companion object {
-        // Commercial builds must not hardcode a developer tunnel URL; prompt for company server on first launch.
-        const val DEFAULT_SERVER_URL = ""
+        // Release builds receive their deployment URL through REVETEMENT_DEFAULT_SERVER_URL.
+        // Local development builds keep the existing first-run server setup when it is blank.
+        const val DEFAULT_SERVER_URL = BuildConfig.DEFAULT_SERVER_URL
     }
     private val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
