@@ -137,6 +137,14 @@
     window.location.href = parsed.url;
   }
 
+  function getDefaultTargetUrl() {
+    const parsed = normalizeUrl(window.REVETEMENT_DEFAULT_SERVER_URL || '');
+    if (parsed && (parsed.protocol === 'https:' || isLocalHost(parsed.hostname))) {
+      return parsed.url;
+    }
+    return '';
+  }
+
   function getSavedTargetUrl() {
     try {
       const saved = localStorage.getItem(KEY_URL);
@@ -147,7 +155,7 @@
     } catch {
       // Ignore storage access errors
     }
-    return '';
+    return getDefaultTargetUrl();
   }
 
   retryBtn.addEventListener('click', () => {
