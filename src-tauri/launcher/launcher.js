@@ -76,7 +76,13 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
+      const headers = {};
+      const host = parsed.hostname.toLowerCase();
+      if (host === 'zrok.io' || host.endsWith('.zrok.io')) {
+        headers['skip_zrok_interstitial'] = '1';
+      }
       const res = await fetch(parsed.url + '/api/health', {
+        headers,
         signal: controller.signal,
         cache: 'no-store',
         credentials: 'omit',
@@ -131,6 +137,14 @@
     window.location.href = parsed.url;
   }
 
+  function getDefaultTargetUrl() {
+    const parsed = normalizeUrl(window.REVETEMENT_DEFAULT_SERVER_URL || '');
+    if (parsed && (parsed.protocol === 'https:' || isLocalHost(parsed.hostname))) {
+      return parsed.url;
+    }
+    return '';
+  }
+
   function getSavedTargetUrl() {
     try {
       const saved = localStorage.getItem(KEY_URL);
@@ -141,7 +155,7 @@
     } catch {
       // Ignore storage access errors
     }
-    return '';
+    return getDefaultTargetUrl();
   }
 
   retryBtn.addEventListener('click', () => {

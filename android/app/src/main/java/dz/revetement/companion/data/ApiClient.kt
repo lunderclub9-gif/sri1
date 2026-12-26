@@ -133,8 +133,11 @@ sealed interface AuthStatusResult {
 class ApiClient(private val sessionStore: SessionStore) {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
-        // zrok free public shares may show an interstitial to browser-like clients.
-        // Standard commercial client: connect directly to the company-configured HTTPS endpoint.
+        // Non-interactive API clients must explicitly bypass the free zrok interstitial.
+        // The policy adds this header only for *.zrok.io hosts; normal company domains are unchanged.
+        .addInterceptor { chain ->
+            chain.proceed(ZrokRequestPolicy.addInterstitialBypass(chain.request()))
+        }
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)

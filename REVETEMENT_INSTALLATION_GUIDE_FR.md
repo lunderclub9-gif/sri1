@@ -70,11 +70,21 @@
 
 ## 5. Application mobile Android
 
-- `SessionStore.kt` ne préconfigure plus de tunnel développeur (`DEFAULT_SERVER_URL = ""`).
-- Au premier lancement, renseignez l’adresse HTTPS du serveur de votre entreprise, puis connectez-vous avec votre compte collaborateur.
+- Les builds officiels reçoivent leur serveur par la variable GitHub Actions `REVETEMENT_DEFAULT_SERVER_URL` (URL HTTPS publique de l’entreprise).
+- Lorsque cette variable est définie avant la compilation, l’APK vérifie automatiquement `/api/health` et se connecte au serveur préconfiguré au premier lancement.
+- Si aucune URL n’a été injectée ou si le serveur est inaccessible, l’écran de configuration permet de saisir ou corriger l’adresse avant connexion.
+- Pour changer de serveur dans une distribution client, utilisez les paramètres réservés à `OWNER` / `ADMIN`. La session est renouvelée après changement.
 - Les jetons de session sont stockés de façon chiffrée via Android Keystore (`EncryptedSharedPreferences`).
 
 ---
+
+### URL serveur injectée dans les releases
+
+Dans **Settings → Secrets and variables → Actions → Variables**, définir `REVETEMENT_DEFAULT_SERVER_URL` avec l’origine HTTPS du serveur de cette distribution (sans chemin, paramètres ni jeton). Cette variable n’est pas un secret : elle est intégrée au client Windows et à l’APK.
+
+Exemple de format : `https://erp.votre-entreprise.dz`.
+
+Utiliser une valeur différente pour chaque client/installation indépendante. Ne jamais partager une même base SQLite entre des entreprises clientes indépendantes.
 
 ## 6. Sauvegardes recommandées
 
