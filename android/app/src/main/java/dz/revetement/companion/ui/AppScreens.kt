@@ -440,7 +440,7 @@ fun RevetementCompanionApp(
                 ServerSetupDialog(
                     initialUrl = store.serverUrl,
                     pendingOutboxCount = outbox.pendingCount,
-                    required = store.serverUrl.isBlank(),
+                    required = !loggedIn,
                     onDismiss = { showServerDialog = false },
                     onSave = { candidate, onResult ->
                         scope.launch {
