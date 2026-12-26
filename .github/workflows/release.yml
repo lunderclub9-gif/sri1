@@ -331,7 +331,7 @@ jobs:
             fi
           fi
 
-          expected_cert_sha256="3b429a0aa7be37d6a6c390c2025cbe60c8ddc6ad5d570b99ec7a5e7f76236d9c"
+          expected_cert_sha256="f122d57c8e79707c1e281aefaba35b94be0d7cbc307b1762a3a02d28bc75a9e4"
           certificate_info="$(keytool -list -v -keystore android/release.keystore -alias "$selected_alias" -storepass "$selected_store_password")"
           actual_cert_sha256="$(printf '%s\n' "$certificate_info" | awk -F': ' '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')"
           if [ "$actual_cert_sha256" != "$expected_cert_sha256" ]; then
@@ -397,7 +397,7 @@ jobs:
           echo "Verified branded notification icon in the compiled Android resource table."
           SIGNATURE_INFO="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs revetement-companion-release.apk)"
           printf '%s\n' "$SIGNATURE_INFO"
-          EXPECTED_CERT_SHA256="3b429a0aa7be37d6a6c390c2025cbe60c8ddc6ad5d570b99ec7a5e7f76236d9c"
+          EXPECTED_CERT_SHA256="f122d57c8e79707c1e281aefaba35b94be0d7cbc307b1762a3a02d28bc75a9e4"
           ACTUAL_CERT_SHA256="$(printf '%s\n' "$SIGNATURE_INFO" | awk -F': ' '/certificate SHA-256 digest:/ {digest=$NF; gsub(/[[:space:]]/, "", digest); print tolower(digest); exit}')"
           if [ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
             echo "::error::APK signing certificate does not match the REVETEMENT release key."
