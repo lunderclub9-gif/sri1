@@ -3,7 +3,8 @@
 Application compagnon native connectée au même serveur backend **REVÊTEMENT ERP** (SQLite ou Supabase derrière l’API Express).
 
 ## Fonctionnalités incluses
-- Écran de configuration de l’adresse du serveur (test `/api/health`).
+- Connexion automatique à l’URL de déploiement injectée par la variable de build `REVETEMENT_DEFAULT_SERVER_URL`, avec vérification `/api/health`.
+- Écran de configuration de secours si aucune URL n’est fournie ou si le serveur configuré est inaccessible.
 - Authentification par session chiffrée (`EncryptedSharedPreferences` / Android Keystore).
 - File hors ligne idempotente (`Idempotency-Key`) pour notes, tâches et événements (les paiements, approbations et mouvements de stock restent strictement en ligne).
 - Polling périodique des rappels via `WorkManager`.
