@@ -312,7 +312,14 @@ fun RevetementCompanionApp(
     }
 
     LaunchedEffect(Unit) {
-        runStartupCheck()
+        // A clean Android install has no server URL yet. Do not call the API with
+        // an empty base URL; show the required connection setup first.
+        if (store.serverUrl.isBlank()) {
+            startupChecking = false
+            showServerDialog = true
+        } else {
+            runStartupCheck()
+        }
     }
 
     MaterialTheme(
@@ -340,7 +347,8 @@ fun RevetementCompanionApp(
                 startupChecking -> StartupSplashScreen()
                 !loggedIn && startupError.isNotBlank() -> ConnectionRetryScreen(
                     message = startupError,
-                    onRetry = { scope.launch { runStartupCheck() } }
+                    onRetry = { scope.launch { runStartupCheck() } },
+                    onConfigureServer = { showServerDialog = true }
                 )
                 !loggedIn && setupRequired -> OwnerSetupScreen(
                     statusMsg = statusMsg,
@@ -428,10 +436,11 @@ fun RevetementCompanionApp(
                 )
             }
 
-            if (showServerDialog && canManageServer) {
+            if (showServerDialog && (!loggedIn || canManageServer)) {
                 ServerSetupDialog(
                     initialUrl = store.serverUrl,
                     pendingOutboxCount = outbox.pendingCount,
+                    required = store.serverUrl.isBlank(),
                     onDismiss = { showServerDialog = false },
                     onSave = { candidate, onResult ->
                         scope.launch {
@@ -520,7 +529,8 @@ private fun StartupSplashScreen() {
 @Composable
 private fun ConnectionRetryScreen(
     message: String,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onConfigureServer: () -> Unit
 ) {
     AmbientBackdrop {
         Box(
@@ -563,6 +573,12 @@ private fun ConnectionRetryScreen(
                         leadingIcon = R.drawable.ic_sync,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    TextButton(
+                        onClick = onConfigureServer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Configurer l’adresse du serveur", color = RvtAccentText)
+                    }
                 }
             }
         }
@@ -573,6 +589,7 @@ private fun ConnectionRetryScreen(
 private fun ServerSetupDialog(
     initialUrl: String,
     pendingOutboxCount: Int,
+    required: Boolean,
     onDismiss: () -> Unit,
     onSave: (String, (String) -> Unit) -> Unit
 ) {
@@ -581,16 +598,24 @@ private fun ServerSetupDialog(
     var testing by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = { if (!testing) onDismiss() },
+        onDismissRequest = { if (!testing && !required) onDismiss() },
         containerColor = RvtNav,
         shape = RoundedCornerShape(22.dp),
         title = {
-            Text("Administration avancée", color = RvtTextPrimary, fontWeight = FontWeight.Bold)
+            Text(
+                if (required) "Connexion au serveur" else "Administration avancée",
+                color = RvtTextPrimary,
+                fontWeight = FontWeight.Bold
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Réservé à la direction ou à l’administrateur autorisé. Modifier l’adresse ferme la session en cours.",
+                    if (required) {
+                        "Saisissez l’adresse HTTPS de votre serveur REVÊTEMENT ERP. L’adresse sera vérifiée avant l’enregistrement."
+                    } else {
+                        "Réservé à la direction ou à l’administrateur autorisé. Modifier l’adresse ferme la session en cours."
+                    },
                     color = RvtTextSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -633,12 +658,21 @@ private fun ServerSetupDialog(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RvtAccent, contentColor = RvtTextPrimary)
             ) {
-                Text(if (testing) "Vérification…" else "Vérifier et enregistrer", fontWeight = FontWeight.SemiBold)
+                Text(
+                    when {
+                        testing -> "Vérification…"
+                        required -> "Vérifier et connecter"
+                        else -> "Vérifier et enregistrer"
+                    },
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         },
         dismissButton = {
-            TextButton(enabled = !testing, onClick = onDismiss) {
-                Text("Fermer", color = RvtTextSecondary)
+            if (!required) {
+                TextButton(enabled = !testing, onClick = onDismiss) {
+                    Text("Fermer", color = RvtTextSecondary)
+                }
             }
         }
     )
