@@ -38,7 +38,7 @@ jobs:
             console.error('::error::REVETEMENT_DEFAULT_SERVER_URL is not a valid absolute URL.');
             process.exit(1);
           }
-          if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+          if (parsed.protocol !== 'https:' || parsed.pathname !== '/' || parsed.username || parsed.password || parsed.search || parsed.hash) {
             console.error('::error::REVETEMENT_DEFAULT_SERVER_URL must be a clean HTTPS origin (no credentials, query, or fragment).');
             process.exit(1);
           }
@@ -155,7 +155,7 @@ jobs:
           [System.IO.File]::WriteAllText(
             (Join-Path $PWD "src-tauri/launcher/config.js"),
             $source,
-            (New-Object System.Text.UTF8Encoding($false))
+            [System.Text.UTF8Encoding]::new($false)
           )
           Write-Host "Configured Windows launcher for $($parsed.GetLeftPart([System.UriPartial]::Authority))"
       - name: Upload production server update bundle
