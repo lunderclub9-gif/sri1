@@ -1,6 +1,6 @@
 [package]
 name = "revetement-erp"
-version = "1.4.2"
+version = "1.4.3"
 description = "Application desktop legere REVETEMENT ERP (connectee au serveur central)"
 authors = ["REVETEMENT"]
 edition = "2021"

@@ -158,6 +158,16 @@ jobs:
             [System.Text.UTF8Encoding]::new($false)
           )
           Write-Host "Configured Windows launcher for $($parsed.GetLeftPart([System.UriPartial]::Authority))"
+      - name: Validate Windows server updater syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "deploy/windows/update-server.ps1"), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
       - name: Upload production server update bundle
         uses: actions/upload-artifact@v4
         with:
@@ -167,6 +177,7 @@ jobs:
             package.json
             package-lock.json
             deploy/windows/start-server.ps1
+            deploy/windows/update-server.ps1
             docs/releases/SERVER_UPDATE_v${{ needs.verify-version.outputs.version }}_FR.md
           if-no-files-found: error
           retention-days: 7
