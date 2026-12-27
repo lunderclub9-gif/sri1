@@ -12,7 +12,7 @@ interface AuthScreenProps {
 }
 
 export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<'setup' | 'login' | 'recover'>(setupRequired ? 'setup' : 'login');
+  const [mode, setMode] = useState<'setup' | 'welcome' | 'login' | 'request' | 'recover'>(setupRequired ? 'setup' : 'welcome');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -24,7 +24,7 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
   const [notice, setNotice] = useState<string | null>(initialNotice || null);
 
   useEffect(() => {
-    setMode(setupRequired ? 'setup' : 'login');
+    setMode(setupRequired ? 'setup' : 'welcome');
   }, [setupRequired]);
 
   useEffect(() => {
@@ -64,6 +64,32 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
         onAuthenticated(res.user, res.sessionId);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Erreur d’activation.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (mode === 'request') {
+      if (password.length < 8) {
+        setError('Le mot de passe doit contenir au moins 8 caractères.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Les deux mots de passe ne correspondent pas.');
+        return;
+      }
+      setLoading(true);
+      try {
+        const res = await apiRequest<{ message: string }>('/api/auth/request-account', {
+          method: 'POST',
+          body: JSON.stringify({ fullName, email, password }),
+        });
+        setNotice(res.message);
+        setPassword('');
+        setConfirmPassword('');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Impossible d’envoyer la demande.');
       } finally {
         setLoading(false);
       }
@@ -170,6 +196,10 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
             <h2 className="font-display text-[28px] font-bold tracking-tight text-[var(--text-primary)]">
               {mode === 'setup'
                 ? 'Initialisation de l’entreprise'
+                : mode === 'welcome'
+                ? 'Bienvenue sur REVÊTEMENT'
+                : mode === 'request'
+                ? 'Créer un compte'
                 : mode === 'recover'
                 ? 'Récupération d’accès'
                 : 'Connexion'}
@@ -177,15 +207,32 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
             <p className="text-sm text-[var(--text-secondary)]">
               {mode === 'setup'
                 ? 'Créez l’unique compte Propriétaire pour activer votre espace REVÊTEMENT.'
+                : mode === 'welcome'
+                ? 'Choisissez une option pour accéder à votre espace de travail.'
+                : mode === 'request'
+                ? 'Envoyez une demande de création de compte. L’accès sera activé uniquement après validation par l’administrateur.'
                 : mode === 'recover'
                 ? 'La réinitialisation du mot de passe est effectuée par l’administrateur de l’entreprise.'
                 : 'Connectez-vous avec votre adresse e-mail professionnelle.'}
             </p>
           </div>
 
+          {mode === 'welcome' ? (
+            <div className="space-y-3">
+              <Button type="button" variant="primary" className="w-full" onClick={() => { setError(null); setNotice(null); setMode('login'); }}>
+                <ArrowRight className="h-4 w-4" />
+                <span>Se connecter</span>
+              </Button>
+              <Button type="button" variant="secondary" className="w-full" onClick={() => { setError(null); setNotice(null); setMode('request'); }}>
+                <ShieldCheck className="h-4 w-4" />
+                <span>Créer un compte</span>
+              </Button>
+              <p className="text-center text-[11px] leading-relaxed text-[var(--text-secondary)]">Les nouvelles demandes sont soumises à l’approbation de l’administrateur.</p>
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
-            {mode === 'setup' && (
-              <Field label="Nom complet du Propriétaire">
+            {(mode === 'setup' || mode === 'request') && (
+              <Field label={mode === 'setup' ? 'Nom complet du Propriétaire' : 'Nom complet'}>
                 <input
                   type="text"
                   required
@@ -216,9 +263,9 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                     className={`${inputCls} pr-10`}
-                    placeholder={mode === 'setup' ? 'Minimum 8 caractères' : 'Votre mot de passe'}
+                    placeholder={mode === 'login' ? 'Votre mot de passe' : 'Minimum 8 caractères'}
                   />
                   <button
                     type="button"
@@ -232,7 +279,7 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
               </Field>
             )}
 
-            {mode === 'setup' && (
+            {(mode === 'setup' || mode === 'request') && (
               <Field label="Confirmer le mot de passe">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -248,7 +295,7 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
 
             {mode === 'login' && (
               <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                Les comptes collaborateurs sont créés par l’administrateur de votre entreprise.
+                Les comptes collaborateurs sont créés après validation par l’administrateur de votre entreprise.
               </p>
             )}
 
@@ -272,11 +319,16 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
 
             <Button type="submit" variant="primary" disabled={loading} className="w-full">
               {loading ? (
-                'Vérification…'
+                'Veuillez patienter…'
               ) : mode === 'setup' ? (
                 <>
                   <ShieldCheck className="h-4 w-4" />
                   <span>Activer et ouvrir l’ERP</span>
+                </>
+              ) : mode === 'request' ? (
+                <>
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>Envoyer la demande</span>
                 </>
               ) : mode === 'recover' ? (
                 <>
@@ -291,7 +343,9 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
               )}
             </Button>
           </form>
+          )}
 
+          {mode !== 'setup' && mode !== 'welcome' && (
           <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between pt-2 text-xs text-[var(--text-secondary)]">
             {mode === 'login' ? (
               <button
@@ -320,6 +374,7 @@ export function AuthScreen({ setupRequired, initialNotice, onAuthenticated }: Au
             )}
             <span className="whitespace-nowrap text-[var(--text-muted)]">Connexion chiffrée &amp; révocable</span>
           </div>
+          )}
         </div>
       </div>
     </div>

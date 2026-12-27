@@ -94,6 +94,16 @@ interface SystemHealth {
   timestamp: string;
 }
 
+interface AccountRequest {
+  id: string;
+  fullName: string;
+  email: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
+  reviewedAt?: string | null;
+  decisionNote?: string;
+}
+
 interface GuideSummary {
   id: string;
   title: string;
@@ -115,6 +125,7 @@ type AdminTab =
   | 'approvals'
   | 'activities'
   | 'users'
+  | 'accountRequests'
   | 'devices'
   | 'backups'
   | 'audit'
@@ -125,7 +136,7 @@ const ADMIN_TAB_STORAGE_KEY = 'rvt_admin_active_tab_v1';
 const ADMIN_SIDEBAR_STORAGE_KEY = 'rvt_admin_sidebar_collapsed_v1';
 const ADMIN_GROUPS_STORAGE_KEY = 'rvt_admin_collapsed_groups_v1';
 
-const ADMIN_ONLY_TABS: AdminTab[] = ['company', 'users', 'backups', 'audit', 'docs', 'diagnostics'];
+const ADMIN_ONLY_TABS: AdminTab[] = ['company', 'users', 'accountRequests', 'backups', 'audit', 'docs', 'diagnostics'];
 
 const PLATFORM_LABELS: Record<string, string> = {
   WINDOWS_ERP: 'Poste Windows',
@@ -159,7 +170,7 @@ function formatUptime(seconds: number): string {
 function readStoredTab(): AdminTab | null {
   try {
     const raw = localStorage.getItem(ADMIN_TAB_STORAGE_KEY);
-    const valid: AdminTab[] = ['company', 'approvals', 'activities', 'users', 'devices', 'backups', 'audit', 'docs', 'diagnostics'];
+    const valid: AdminTab[] = ['company', 'approvals', 'activities', 'users', 'accountRequests', 'devices', 'backups', 'audit', 'docs', 'diagnostics'];
     return valid.includes(raw as AdminTab) ? (raw as AdminTab) : null;
   } catch {
     return null;
@@ -229,6 +240,8 @@ export function AdminModule({
   const [healthLoading, setHealthLoading] = useState(false);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [accountRequests, setAccountRequests] = useState<AccountRequest[]>([]);
+  const [decidingAccountRequestId, setDecidingAccountRequestId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
   const [guides, setGuides] = useState<GuideSummary[]>([]);
   const [activeGuide, setActiveGuide] = useState<GuideDetail | null>(null);
@@ -379,6 +392,8 @@ export function AdminModule({
         ]);
         setOverview(ov);
         setGuides(guideList);
+        const requests = await apiRequest<AccountRequest[]>('/api/admin/account-requests');
+        setAccountRequests(requests);
         const mapped = {
           companyName: ov.company.companyName,
           legalForm: ov.company.legalForm,
@@ -398,6 +413,26 @@ export function AdminModule({
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  }
+
+  async function handleAccountRequestDecision(request: AccountRequest, decision: 'APPROVE' | 'REJECT') {
+    const actionLabel = decision === 'APPROVE' ? 'approuver' : 'rejeter';
+    if (!window.confirm(`Voulez-vous ${actionLabel} la demande de ${request.fullName} (${request.email}) ?`)) return;
+    setDecidingAccountRequestId(request.id);
+    setError(null);
+    setMessage(null);
+    try {
+      await apiRequest(`/api/admin/account-requests/${encodeURIComponent(request.id)}/decision`, {
+        method: 'POST',
+        body: JSON.stringify({ decision }),
+      });
+      setMessage(decision === 'APPROVE' ? `Compte collaborateur créé pour ${request.fullName}.` : `Demande de ${request.fullName} rejetée.`);
+      await load({ silent: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de traiter cette demande.');
+    } finally {
+      setDecidingAccountRequestId(null);
     }
   }
 
@@ -945,6 +980,7 @@ export function AdminModule({
           label: 'Sécurité & accès',
           items: [
             ...(canViewAdmin ? [{ key: 'users' as AdminTab, label: 'Utilisateurs & rôles', Icon: Users }] : []),
+            ...(canViewAdmin ? [{ key: 'accountRequests' as AdminTab, label: 'Demandes de compte', Icon: ClipboardCheck, badge: accountRequests.filter((r) => r.status === 'PENDING').length }] : []),
             { key: 'devices' as AdminTab, label: 'Appareils & sessions', Icon: Smartphone, badge: activeSessionsCount > 0 ? undefined : 0 },
             ...(canViewAdmin ? [{ key: 'audit' as AdminTab, label: 'Journal d’audit', Icon: ShieldCheck }] : []),
           ],
@@ -963,7 +999,7 @@ export function AdminModule({
             ]
           : []),
       ].filter((g) => g.items.length > 0),
-    [canViewAdmin, canViewApprovals, pendingApprovalsCount, activeSessionsCount]
+    [canViewAdmin, canViewApprovals, pendingApprovalsCount, activeSessionsCount, accountRequests]
   );
 
   if (loading) return <LoadingRows count={5} />;
@@ -1287,6 +1323,48 @@ export function AdminModule({
                 ))
               )}
             </div>
+          )}
+
+          {/* Account creation requests */}
+          {tab === 'accountRequests' && canViewAdmin && (
+            <Panel className="p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+                <div>
+                  <h3 className="font-display text-base font-semibold">Demandes de création de compte</h3>
+                  <p className="text-xs text-[var(--text-secondary)]">Les comptes ne sont créés qu’après approbation. Les nouveaux comptes reçoivent le rôle Collaborateur.</p>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => void load({ silent: true })} disabled={refreshing}>
+                  <RefreshCw className="h-3.5 w-3.5" /><span>Actualiser</span>
+                </Button>
+              </div>
+              {accountRequests.length === 0 ? (
+                <EmptyState title="Aucune demande" description="Les nouvelles demandes de compte apparaîtront ici après leur envoi depuis l’écran de connexion." />
+              ) : (
+                <div className="space-y-3">
+                  {accountRequests.map((request) => (
+                    <div key={request.id} className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel-elevated)]/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 space-y-1">
+                        <p className="font-medium text-sm text-[var(--text-primary)]">{request.fullName}</p>
+                        <p className="text-xs text-[var(--text-secondary)] break-all">{request.email}</p>
+                        <p className="text-[11px] text-[var(--text-muted)]">Reçue le {new Date(request.createdAt).toLocaleString('fr-FR')}</p>
+                        {request.status !== 'PENDING' && <StatusText label={request.status === 'APPROVED' ? 'Approuvée' : 'Rejetée'} tone={request.status === 'APPROVED' ? 'success' : 'danger'} />}
+                        {request.decisionNote && <p className="text-xs text-[var(--text-secondary)]">Motif : {request.decisionNote}</p>}
+                      </div>
+                      {request.status === 'PENDING' && canManage && (
+                        <div className="flex shrink-0 flex-wrap gap-2">
+                          <Button size="sm" variant="primary" disabled={decidingAccountRequestId === request.id} onClick={() => void handleAccountRequestDecision(request, 'APPROVE')}>
+                            <CheckCircle2 className="h-3.5 w-3.5" /><span>Approuver</span>
+                          </Button>
+                          <Button size="sm" variant="danger" disabled={decidingAccountRequestId === request.id} onClick={() => void handleAccountRequestDecision(request, 'REJECT')}>
+                            <XCircle className="h-3.5 w-3.5" /><span>Rejeter</span>
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
           )}
 
           {/* 4. Users & Roles */}
