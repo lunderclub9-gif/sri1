@@ -525,6 +525,104 @@ adminRouter.get('/admin/overview', requirePermission('admin', 'view'), (req, res
   });
 });
 
+// --- PUBLIC ACCOUNT REQUEST REVIEW ---
+adminRouter.get('/admin/account-requests', requirePermission('admin', 'manage'), (req, res) => {
+  const companyId = getActiveCompanyId(req);
+  const rows = getDb().prepare(
+    `SELECT id, full_name AS fullName, email, status, created_at AS createdAt,
+            reviewed_at AS reviewedAt, reviewed_by AS reviewedBy, decision_note AS decisionNote
+     FROM account_requests WHERE company_id = ? ORDER BY
+       CASE status WHEN 'PENDING' THEN 0 WHEN 'APPROVED' THEN 1 ELSE 2 END, created_at DESC
+     LIMIT 200`
+  ).all(companyId);
+  res.json(rows);
+});
+
+adminRouter.post('/admin/account-requests/:id/decision', requirePermission('admin', 'manage'), (req, res) => {
+  const id = String(req.params.id);
+  const parsed = z.object({
+    decision: z.enum(['APPROVE', 'REJECT']),
+    reason: z.string().trim().max(300).optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Décision invalide.' });
+    return;
+  }
+  const db = getDb();
+  const companyId = getActiveCompanyId(req);
+  const now = new Date().toISOString();
+  let createdUserId: string | null = null;
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+    const request = db.prepare(
+      `SELECT * FROM account_requests WHERE id = ? AND company_id = ?`
+    ).get(id, companyId) as Record<string, unknown> | undefined;
+    if (!request) {
+      db.exec('ROLLBACK;');
+      res.status(404).json({ error: 'Demande introuvable.' });
+      return;
+    }
+    if (String(request.status) !== 'PENDING') {
+      db.exec('ROLLBACK;');
+      res.status(409).json({ error: 'Cette demande a déjà été traitée.' });
+      return;
+    }
+
+    if (parsed.data.decision === 'APPROVE') {
+      const email = String(request.email).toLowerCase();
+      const duplicate = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(email);
+      if (duplicate) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({ error: 'Cette adresse e-mail est déjà associée à un compte. La demande reste en attente.' });
+        return;
+      }
+      if (!request.password_salt || !request.password_hash) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({ error: 'La demande ne contient plus de données d’authentification valides.' });
+        return;
+      }
+      createdUserId = `u-${crypto.randomUUID().slice(0, 12)}`;
+      const fullName = String(request.full_name);
+      const initials = fullName.split(/\\s+/).filter(Boolean).map((part) => part[0]).join('').toUpperCase().slice(0, 2) || 'RV';
+      db.prepare(
+        `INSERT INTO users
+         (id, email, full_name, role, title, phone, avatar_initials, password_salt, password_hash, is_active, created_at)
+         VALUES (?, ?, ?, 'EMPLOYEE', 'Collaborateur', '', ?, ?, ?, 1, ?)`
+      ).run(createdUserId, email, fullName, initials, String(request.password_salt), String(request.password_hash), now);
+      db.prepare(
+        `INSERT INTO company_memberships (user_id, company_id, role, created_at)
+         VALUES (?, ?, 'EMPLOYEE', ?)`
+      ).run(createdUserId, companyId, now);
+    }
+
+    const nextStatus = parsed.data.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+    db.prepare(
+      `UPDATE account_requests
+       SET status = ?, password_salt = NULL, password_hash = NULL,
+           reviewed_at = ?, reviewed_by = ?, decision_note = ?
+       WHERE id = ? AND company_id = ? AND status = 'PENDING'`
+    ).run(nextStatus, now, req.auth!.user.id, parsed.data.reason || '', id, companyId);
+    db.exec('COMMIT;');
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* transaction may already be closed */ }
+    console.error('[REVÊTEMENT] Account request decision failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Impossible de traiter la demande.' });
+    return;
+  }
+
+  const approved = parsed.data.decision === 'APPROVE';
+  logAudit(
+    req.auth!.user.fullName,
+    req.auth!.user.role,
+    approved ? 'ACCOUNT_REQUEST_APPROVED' : 'ACCOUNT_REQUEST_REJECTED',
+    'account_request',
+    id,
+    approved ? 'Demande de compte approuvée ; compte Collaborateur créé.' : 'Demande de compte rejetée.',
+    { companyId, sessionId: req.auth?.sessionId, createdUserId }
+  );
+  res.json({ ok: true, status: approved ? 'APPROVED' : 'REJECTED', userId: createdUserId });
+});
+
 adminRouter.patch('/admin/company', requirePermission('admin', 'manage'), (req, res) => {
   const schema = z.object({
     companyName: z.string().min(2).max(120),
