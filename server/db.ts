@@ -732,6 +732,26 @@ function ensureColumn(db: DatabaseSync, table: string, column: string, definitio
 }
 
 function runMigrations(db: DatabaseSync): void {
+  // Account requests are additive and never create users before an administrator approves.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS account_requests (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL DEFAULT 'default',
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      password_salt TEXT,
+      password_hash TEXT,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','APPROVED','REJECTED')),
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT,
+      reviewed_by TEXT,
+      decision_note TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_requests_company_status
+      ON account_requests(company_id, status, created_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_account_requests_pending_email
+      ON account_requests(company_id, email) WHERE status = 'PENDING';
+  `);
   // Safe additive column upgrades — preserves 100% of existing data
   ensureColumn(db, 'company_settings', 'auto_backup_enabled', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(db, 'company_settings', 'auto_backup_interval_hours', 'INTEGER NOT NULL DEFAULT 24');
