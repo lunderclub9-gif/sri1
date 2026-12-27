@@ -618,7 +618,7 @@ adminRouter.post('/admin/account-requests/:id/decision', requirePermission('admi
     'account_request',
     id,
     approved ? 'Demande de compte approuvée ; compte Collaborateur créé.' : 'Demande de compte rejetée.',
-    { companyId, sessionId: req.auth?.sessionId, createdUserId }
+    { companyId, sessionId: req.auth?.sessionId }
   );
   res.json({ ok: true, status: approved ? 'APPROVED' : 'REJECTED', userId: createdUserId });
 });
