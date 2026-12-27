@@ -12,9 +12,9 @@
 - Aucun e-mail automatique de réinitialisation n'est annoncé ni simulé.
 
 ## Données et compatibilité
-- Ajout additif de la table \`account_requests\` et de ses index au démarrage du serveur.
+- Ajout additif de la table `account_requests` et de ses index au démarrage du serveur.
 - Aucune suppression de table, aucun effacement des comptes et aucune réinitialisation des données métier.
-- Les données existantes, les sessions, les documents et le dossier \`data\` doivent être conservés.
+- Les données existantes, les sessions, les documents et le dossier `data` doivent être conservés.
 
 ## Vérifications
 - CI Web/Server, Windows et Android exécutée sur le commit de la fonctionnalité.
