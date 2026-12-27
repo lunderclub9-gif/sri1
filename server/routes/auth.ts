@@ -266,6 +266,59 @@ authRouter.post('/change-password', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
+const accountRequestLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  maxRequests: 5,
+  message: 'Trop de demandes de compte. Veuillez réessayer plus tard.',
+});
+
+// Public employee registration is a request only. No user is created before admin approval.
+authRouter.post('/request-account', accountRequestLimiter, (req, res) => {
+  const schema = z.object({
+    fullName: z.string().trim().min(2).max(100),
+    email: z.string().trim().email().max(254),
+    password: z.string().min(8).max(128),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides.' });
+    return;
+  }
+  if (!isSetupCompleted()) {
+    res.status(409).json({ error: 'L’espace entreprise doit d’abord être initialisé par son Propriétaire.' });
+    return;
+  }
+
+  const db = getDb();
+  const email = parsed.data.email.toLowerCase();
+  const fullName = parsed.data.fullName.trim();
+  const { salt, hash } = hashPassword(parsed.data.password);
+  const now = new Date().toISOString();
+  const id = `areq-${crypto.randomUUID()}`;
+  const genericMessage = 'Si votre demande peut être enregistrée, elle sera transmise à l’administrateur pour validation.';
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+    const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(email);
+    const existingPending = db.prepare(
+      "SELECT id FROM account_requests WHERE company_id = 'default' AND email = ? AND status = 'PENDING'"
+    ).get(email);
+    if (!existingUser && !existingPending) {
+      db.prepare(
+        `INSERT INTO account_requests
+         (id, company_id, full_name, email, password_salt, password_hash, status, created_at)
+         VALUES (?, 'default', ?, ?, ?, ?, 'PENDING', ?)`
+      ).run(id, fullName, email, salt, hash, now);
+      logAudit('Anonyme', 'PUBLIC', 'ACCOUNT_REQUESTED', 'account_request', id, 'Nouvelle demande de création de compte reçue.', { companyId: 'default' });
+    }
+    db.exec('COMMIT;');
+    res.status(202).json({ message: genericMessage });
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* transaction may already be closed */ }
+    console.error('[REVÊTEMENT] Account request failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Impossible d’enregistrer la demande pour le moment.' });
+  }
+});
+
 authRouter.post('/recover', recoverLimiter, (req, res) => {
   // Never reveal whether an account exists and never falsely claim an email was sent.
   const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
