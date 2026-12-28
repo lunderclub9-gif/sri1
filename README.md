@@ -149,6 +149,15 @@ npm run lint
 
 ---
 
+## Partner & Acquisition Materials
+
+- [Présentation produit — Français](docs/BUYER_BRIEF_FR.md)
+- [Product overview — English](docs/BUYER_BRIEF_EN.md)
+- [Script de démonstration commerciale](docs/DEMO_SCRIPT_FR.md)
+- [Checklist de due diligence](docs/BUYER_DILIGENCE_CHECKLIST.md)
+
+These materials describe the repository scope and known validation limits. They do not claim paying customers, revenue, certifications, independent deployments or production-scale SaaS readiness.
+
 ## Additional Documentation
 
 - [`docs/OPERATIONS_AND_HANDOVER_GUIDE.md`](docs/OPERATIONS_AND_HANDOVER_GUIDE.md) — guide complet d’exploitation, installation Windows, serveur, zrok, sauvegardes, mises à jour, publication et migration.
