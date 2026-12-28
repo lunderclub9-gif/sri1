@@ -1,6 +1,6 @@
 # REVÊTEMENT — Industrial Surface-Treatment ERP & Mobile ERP
 
-**REVÊTEMENT** is a full-stack business management ERP designed for industrial surface-treatment and coating operations (**Résine**, **Époxy**, **Sablage**, **Peinture industrielle**, **Ponçage**, and dynamic custom activities). It delivers a cohesive enterprise experience across both **Windows Desktop** and **Android Mobile (PWA)** backed by a single authoritative server and database.
+**REVÊTEMENT** is a full-stack business management ERP designed for industrial surface-treatment and coating operations (**Résine**, **Époxy**, **Sablage**, **Peinture industrielle**, **Ponçage**, and dynamic custom activities). It delivers a cohesive enterprise experience across **Windows Desktop**, a native **Android Mobile companion (Kotlin / Jetpack Compose)**, and an installable **Web PWA** backed by a single authoritative server and database.
 
 All business logic, calculations, monitoring checks, and reporting are **100% deterministic**—built with explicit rules, exact integer arithmetic, and SQL. No AI models or external LLM calls are used anywhere in the application.
 
@@ -9,7 +9,7 @@ All business logic, calculations, monitoring checks, and reporting are **100% de
 ## Key Features
 
 ### Desktop ERP & Full Mobile ERP
-- **Unified Dual-Platform Experience**: Full desktop command workspace on large screens and a touch-first mobile ERP with a 5-item bottom bar (`Accueil`, `Alertes`, `Tâches`, `Agenda`, `Modules`) and an RBAC-filtered **Modules Hub** providing access to every ERP module on Android.
+- **Unified Dual-Platform Experience**: Full desktop command workspace on large screens, a native Android companion with a defined mobile scope, and a touch-first responsive web experience with a 5-item bottom bar (`Accueil`, `Alertes`, `Tâches`, `Agenda`, `Modules`) and an RBAC-filtered **Modules Hub** providing access to every ERP module on Android.
 - **Offline Queue & Sync Boundaries**: Tasks, field notes, and calendar events support idempotent offline queuing via an outbox; financial transactions, stock updates, approvals, contracts, and administration strictly require live server confirmation.
 - **Dual Theme & Localization**: Dark and light themes with semantic CSS tokens, French primary UI with English toggle (`FR` / `EN`), and installable Progressive Web App (PWA) manifest + service worker.
 
