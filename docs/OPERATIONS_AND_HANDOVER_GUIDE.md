@@ -3,9 +3,9 @@
 > **Document de transfert technique (runbook / handover).**  
 > Objectif : permettre à un futur administrateur ou agent technique de comprendre l’architecture réelle, retrouver les composants, démarrer le serveur, vérifier son état, publier une nouvelle version, sauvegarder les données et remplacer ultérieurement l’infrastructure sans repartir de zéro.
 
-- Dépôt : [lunderclub9-gif/revatemnt](https://github.com/lunderclub9-gif/revatemnt)
+- Dépôt : [lunderclub9-gif/sri1](https://github.com/lunderclub9-gif/sri1)
 - Branche de référence : `main`
-- Version publiée documentée ici : **v1.2.0**
+- Version de référence du code examiné : **v1.4.3** (commit `b8b5d4b466d2161eeadce17664b3820acce12d09`). Les paramètres d’exploitation historiques ci-dessous doivent être revérifiés sur le serveur avant toute reprise.
 - Date de référence : **23 décembre 2026**
 - Langue principale de l’interface : français
 - Plateformes : Windows x64 et Android
@@ -242,7 +242,7 @@ Ne jamais copier le contenu des secrets dans un ticket, une capture d’écran, 
 Sur un nouveau serveur, cloner le dépôt dans un répertoire choisi, par exemple :
 
 ```powershell
-git clone https://github.com/lunderclub9-gif/revatemnt.git C:\REVETEMENT-Server
+git clone https://github.com/lunderclub9-gif/sri1.git C:\REVETEMENT-Server
 Set-Location C:\REVETEMENT-Server
 git checkout main
 ```
