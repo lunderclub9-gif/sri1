@@ -1,4 +1,6 @@
-# Matrice de Traçabilité — REVÊTEMENT v1.2.0
+# Matrice de Traçabilité — REVÊTEMENT v1.4.3
+
+> Cette matrice contient des preuves historiques et des déclarations de périmètre. Les mentions COMPLETE ne remplacent pas une vérification fonctionnelle sur installation réelle. Les preuves d'installation physique et d'exploitation doivent être datées et rattachées à des rapports reproductibles.
 
 | Réf. | Exigence | Statut | Preuve / Implémentation |
 |---|---|---|---|
@@ -21,6 +23,6 @@
 | 6.1–6.3 | Auth unifiée, scrypt, RBAC serveur, révocation d’appareils, audit | COMPLETE | `server/auth.ts`, `src/domain/rbac.ts` |
 | 7.1–7.3 | Schéma SQL portable Supabase Cloud / Local + RLS | COMPLETE | `supabase/migrations/*.sql` |
 | 8.1–8.4 | File hors ligne, idempotence, frontières approbations/finance | COMPLETE | `src/domain/sync.ts`, `runIdempotent` |
-| 9.2–9.3 | Tests automatisés | COMPLETE | `npm test` : 43 tests réussis (domaine, serveur, sécurité, synchronisation, sauvegardes) ; Android : 2 tests unitaires JVM réussis (file hors ligne) |
-| 10.3 | Installeur natif Windows `.exe` (Tauri v2 / NSIS) | COMPLETE | `src-tauri/`, `.github/workflows/release.yml` ; installateur NSIS v1.2.0 vérifié (installation, lancement, réinstallation, désinstallation) |
-| 10.3 | Package Android signé `.apk` (Kotlin/Compose) | COMPLETE (hors test appareil physique) | `android/`, `.github/workflows/release.yml` ; APK release signé `dz.revetement.companion` 1.2.0 (versionCode 120), vérifié `apksigner`/`aapt2` ; installation, notifications et mise à jour à confirmer sur téléphone réel |
+| 9.2–9.3 | Tests automatisés | COMPLETE | `npm test` : voir les rapports CI du commit concerné ; Android : voir les rapports unitaires publiés par GitHub Actions |
+| 10.3 | Installeur natif Windows `.exe` (Tauri v2 / NSIS) | COMPLETE | `src-tauri/`, `.github/workflows/release.yml` ; installateur NSIS v1.4.3 construit et vérifié par le workflow GitHub Actions ; validation d'installation sur machine cible à documenter séparément |
+| 10.3 | Package Android signé `.apk` (Kotlin/Compose) | COMPLETE (hors test appareil physique) | `android/`, `.github/workflows/release.yml` ; APK release signé `dz.revetement.companion` 1.4.3 (versionCode 143), vérifié `apksigner`/`aapt2` ; installation, notifications et mise à jour à confirmer sur téléphone réel |
