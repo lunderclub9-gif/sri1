@@ -1,6 +1,6 @@
 # Matrice de Traçabilité — REVÊTEMENT v1.4.3
 
- > Cette matrice décrit l’implémentation et les preuves attendues. Les statuts ne constituent pas une certification indépendante. Les builds CI ne remplacent pas les essais d’installation, de mise à jour, de sauvegarde/restauration et d’utilisation métier sur des appareils réels.
+> Cette matrice décrit l’implémentation et les preuves attendues. Les statuts ne constituent pas une certification indépendante. Les builds CI ne remplacent pas les essais d’installation, de mise à jour, de sauvegarde/restauration et d’utilisation métier sur des appareils réels.
 
 | Réf. | Exigence | Statut | Preuve / Implémentation |
 |---|---|---|---|
