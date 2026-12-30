@@ -1,4 +1,4 @@
-# Guide Administrateur — REVÊTEMENT (Release 1.0)
+# Guide Administrateur — REVÊTEMENT (référence documentaire v1.4.3)
 
 ## Gestion des activités de l’entreprise
 Rendez-vous dans **Administration → Activités** pour créer une nouvelle activité (ex. *Métallisation*), modifier sa description ou la désactiver. Les chantiers existants conservent intégralement leur historique.

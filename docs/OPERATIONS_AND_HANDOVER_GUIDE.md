@@ -3,10 +3,10 @@
 > **Document de transfert technique (runbook / handover).**  
 > Objectif : permettre à un futur administrateur ou agent technique de comprendre l’architecture réelle, retrouver les composants, démarrer le serveur, vérifier son état, publier une nouvelle version, sauvegarder les données et remplacer ultérieurement l’infrastructure sans repartir de zéro.
 
-- Dépôt : [lunderclub9-gif/revatemnt](https://github.com/lunderclub9-gif/revatemnt)
+- Dépôt : [lunderclub9-gif/sri1](https://github.com/lunderclub9-gif/sri1)
 - Branche de référence : `main`
-- Version publiée documentée ici : **v1.2.0**
-- Date de référence : **23 décembre 2026**
+- Version de référence du code examiné : **v1.4.3** (commit `b8b5d4b466d2161eeadce17664b3820acce12d09`). Les paramètres d’exploitation historiques ci-dessous doivent être revérifiés sur le serveur avant toute reprise.
+- Date de référence : **29 décembre 2026**
 - Langue principale de l’interface : français
 - Plateformes : Windows x64 et Android
 
@@ -242,7 +242,7 @@ Ne jamais copier le contenu des secrets dans un ticket, une capture d’écran, 
 Sur un nouveau serveur, cloner le dépôt dans un répertoire choisi, par exemple :
 
 ```powershell
-git clone https://github.com/lunderclub9-gif/revatemnt.git C:\REVETEMENT-Server
+git clone https://github.com/lunderclub9-gif/sri1.git C:\REVETEMENT-Server
 Set-Location C:\REVETEMENT-Server
 git checkout main
 ```
@@ -471,15 +471,15 @@ Ne jamais écrire leurs valeurs dans un fichier versionné. Ne jamais demander �
 Ne pas déclarer une release terminée sur la seule base d’un workflow vert : vérifier la page Releases et ses fichiers.
 
 Liens :
-- [Actions](https://github.com/lunderclub9-gif/revatemnt/actions)
-- [Workflow de release](https://github.com/lunderclub9-gif/revatemnt/actions/workflows/release.yml)
-- [Releases](https://github.com/lunderclub9-gif/revatemnt/releases)
+- [Actions](https://github.com/lunderclub9-gif/sri1/actions)
+- [Workflow de release](https://github.com/lunderclub9-gif/sri1/actions/workflows/release.yml)
+- [Releases](https://github.com/lunderclub9-gif/sri1/releases)
 
 ---
 
-## 12. Première release documentée : v1.2.0
+## 12. Release historique documentée : v1.2.0
 
-GitHub confirme la publication de `v1.2.0` le 23 décembre 2026.
+Les assets ci-dessous sont une référence historique de `v1.2.0`, et ne doivent pas être présentés comme les livrables de la version `v1.4.3`. Vérifier la page Releases du dépôt `sri1` pour confirmer la disponibilité des artefacts correspondant à la version actuellement examinée.
 
 Assets publiés :
 
@@ -492,7 +492,7 @@ Autres assets :
 - `INSTALLATION_FR.md`
 - `SHA256SUMS.txt`
 
-Page officielle : [REVÊTEMENT ERP v1.2.0](https://github.com/lunderclub9-gif/revatemnt/releases/tag/v1.2.0)
+Page officielle : [REVÊTEMENT ERP v1.2.0](https://github.com/lunderclub9-gif/sri1/releases/tag/v1.2.0)
 
 Ces informations prouvent que les fichiers ont été publiés. Elles ne prouvent pas à elles seules que l’installation et les workflows réels ont été validés sur tous les appareils. Les tests d’installation et d’usage réel doivent rester consignés séparément.
 
