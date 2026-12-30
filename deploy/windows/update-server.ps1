@@ -9,6 +9,10 @@ param(
 $ErrorActionPreference = "Stop"
 $AppRoot = (Resolve-Path -LiteralPath $AppRoot).Path
 $PayloadRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$payloadPackagePath = Join-Path $PayloadRoot "package.json"
+if (-not (Test-Path -LiteralPath $payloadPackagePath -PathType Leaf)) { throw "package.json du paquet de mise à jour introuvable." }
+$payloadVersion = [string](Get-Content -LiteralPath $payloadPackagePath -Raw | ConvertFrom-Json).version
+if ($payloadVersion -notmatch "^\d+\.\d+\.\d+$") { throw "Version du paquet invalide : $payloadVersion" }
 foreach ($relative in @("dist\server.mjs", "dist\index.html", "package.json", "package-lock.json", "deploy\windows\start-server.ps1")) {
     if (-not (Test-Path -LiteralPath (Join-Path $PayloadRoot $relative) -PathType Leaf)) { throw "Fichier de mise à jour manquant : $relative" }
 }
@@ -36,7 +40,7 @@ if ($envValues.ContainsKey("REVETEMENT_PORT") -and $envValues["REVETEMENT_PORT"]
 if ($port -lt 1 -or $port -gt 65535) { throw "REVETEMENT_PORT invalide dans .env." }
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if (-not $task) { throw "Tâche planifiée '$TaskName' introuvable. Aucun fichier n'a été modifié." }
-$backupRoot = Join-Path $env:USERPROFILE ("REVETEMENT-BACKUPS\server-update-1.4.3-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+$backupRoot = Join-Path $env:USERPROFILE ("REVETEMENT-BACKUPS\server-update-$payloadVersion-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
 $appBackup = Join-Path $backupRoot "application"
 $dataBackup = Join-Path $backupRoot "data"
 New-Item -ItemType Directory -Force -Path $appBackup, $dataBackup | Out-Null
@@ -60,8 +64,8 @@ function Copy-IfPresent {
 }
 $taskStopped = $false
 $distSwapped = $false
-$oldDist = Join-Path $AppRoot "dist.__before_1.4.3"
-$newDist = Join-Path $AppRoot "dist.__new_1.4.3"
+$oldDist = Join-Path $AppRoot "dist.__before_$payloadVersion"
+$newDist = Join-Path $AppRoot "dist.__new_$payloadVersion"
 try {
     Write-Host "Arrêt de la tâche serveur '$TaskName'..."
     if ((Get-ScheduledTask -TaskName $TaskName).State -eq "Running") { Stop-ScheduledTask -TaskName $TaskName }
@@ -105,7 +109,7 @@ try {
     if (-not $healthy) { throw "Le contrôle de santé n'a pas répondu 200 sur $healthUri." }
     if (Test-Path -LiteralPath $oldDist) { Remove-Item -LiteralPath $oldDist -Recurse -Force }
     Write-Host ""
-    Write-Host "Mise à jour serveur 1.4.3 terminée."
+    Write-Host "Mise à jour serveur $payloadVersion terminée."
     Write-Host "Sauvegarde application + données : $backupRoot"
     Write-Host "Contrôle local : $healthUri (HTTP 200)"
     Write-Host "Le dossier .env et les données d'entreprise ont été conservés."
