@@ -11,7 +11,8 @@ $AppRoot = (Resolve-Path -LiteralPath $AppRoot).Path
 $PayloadRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $payloadPackagePath = Join-Path $PayloadRoot "package.json"
 if (-not (Test-Path -LiteralPath $payloadPackagePath -PathType Leaf)) { throw "package.json du paquet de mise à jour introuvable." }
-$payloadVersion = [string](Get-Content -LiteralPath $payloadPackagePath -Raw | ConvertFrom-Json).version
+$payloadManifest = Get-Content -LiteralPath $payloadPackagePath -Raw | ConvertFrom-Json
+$payloadVersion = [string]$payloadManifest.version
 if ($payloadVersion -notmatch "^\d+\.\d+\.\d+$") { throw "Version du paquet invalide : $payloadVersion" }
 foreach ($relative in @("dist\server.mjs", "dist\index.html", "package.json", "package-lock.json", "deploy\windows\start-server.ps1")) {
     if (-not (Test-Path -LiteralPath (Join-Path $PayloadRoot $relative) -PathType Leaf)) { throw "Fichier de mise à jour manquant : $relative" }
