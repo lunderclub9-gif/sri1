@@ -351,6 +351,7 @@ export const CompanyLicensePanel: React.FC<CompanyLicensePanelProps> = ({
       setForm(next);
       setSavedForm(next);
       setMessage('Configuration et identité visuelle enregistrées pour cette entreprise.');
+      window.dispatchEvent(new CustomEvent('rvt:company-updated'));
       onSaved?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Échec de l’enregistrement des paramètres.');

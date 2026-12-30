@@ -50,6 +50,7 @@ export type LanguageCode = 'fr' | 'en';
 export interface UserProfile {
   id: string;
   email: string;
+  username?: string;
   fullName: string;
   role: RoleKey;
   title: string;

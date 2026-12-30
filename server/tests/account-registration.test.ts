@@ -150,5 +150,141 @@ describe('Public account registration requests', () => {
       password: 'EmployeePassword!2026',
     }, '');
     assert.equal(missingName.status, 400);
+
+    const badUsername = await apiJson('POST', '/api/auth/request-account', {
+      fullName: 'Bad Username',
+      username: 'a!',
+      email: 'bad-user@revetement.local',
+      password: 'EmployeePassword!2026',
+    }, '');
+    assert.equal(badUsername.status, 400);
+  });
+
+  it('rejects duplicate email and username registrations with 409', async () => {
+    const first = await apiJson('POST', '/api/auth/request-account', {
+      fullName: 'Karim Unique',
+      username: 'karim.unique',
+      email: 'karim.unique@revetement.local',
+      password: 'StrongPassword!2026',
+    }, '');
+    assert.equal(first.status, 202);
+
+    const dupEmail = await apiJson('POST', '/api/auth/request-account', {
+      fullName: 'Karim Duplicate',
+      username: 'karim.other',
+      email: 'karim.unique@revetement.local',
+      password: 'StrongPassword!2026',
+    }, '');
+    assert.equal(dupEmail.status, 409);
+
+    const dupUsername = await apiJson('POST', '/api/auth/request-account', {
+      fullName: 'Karim Duplicate 2',
+      username: 'KARIM.UNIQUE',
+      email: 'karim.second@revetement.local',
+      password: 'StrongPassword!2026',
+    }, '');
+    assert.equal(dupUsername.status, 409);
+  });
+
+  it('supports cross-platform sign-in by email or username, session persistence, logout, recovery, and invalid login rejection', async () => {
+    const list = await apiJson('GET', '/api/admin/account-requests');
+    const pending = (list.data as Array<{ id: string; email: string; username?: string }>).find(
+      (item) => item.email === 'karim.unique@revetement.local'
+    );
+    assert.ok(pending);
+    assert.equal(pending.username, 'karim.unique');
+
+    const decision = await apiJson('POST', '/api/admin/account-requests/' + encodeURIComponent(pending.id) + '/decision', {
+      decision: 'APPROVE',
+    });
+    assert.equal(decision.status, 200);
+
+    // Duplicate against existing approved user is also rejected
+    const dupExisting = await apiJson('POST', '/api/auth/request-account', {
+      fullName: 'Dup Existing',
+      username: 'karim.unique',
+      email: 'karim.new@revetement.local',
+      password: 'StrongPassword!2026',
+    }, '');
+    assert.equal(dupExisting.status, 409);
+
+    // Login from Android by username
+    const androidLogin = await apiJson('POST', '/api/auth/login', {
+      identifier: 'karim.unique',
+      password: 'StrongPassword!2026',
+      platform: 'ANDROID_COMPANION',
+      deviceName: 'Pixel Test',
+    }, '');
+    assert.equal(androidLogin.status, 200);
+    assert.equal(androidLogin.data.user.username, 'karim.unique');
+    assert.equal(androidLogin.data.user.role, 'EMPLOYEE');
+
+    // Login from Windows by email
+    const winLogin = await apiJson('POST', '/api/auth/login', {
+      identifier: 'karim.unique@revetement.local',
+      password: 'StrongPassword!2026',
+      platform: 'WINDOWS_ERP',
+      deviceName: 'PC Windows Test',
+    }, '');
+    assert.equal(winLogin.status, 200);
+
+    // Login from Web by username (mixed case)
+    const webLogin = await apiJson('POST', '/api/auth/login', {
+      identifier: 'Karim.Unique',
+      password: 'StrongPassword!2026',
+      platform: 'WEB',
+      deviceName: 'Browser Test',
+    }, '');
+    assert.equal(webLogin.status, 200);
+    const webToken = String(webLogin.data.token);
+
+    // Session persistence check (reopen app -> /api/auth/status restores session)
+    const statusOk = await apiJson('GET', '/api/auth/status', undefined, webToken);
+    assert.equal(statusOk.status, 200);
+    assert.equal(statusOk.data.authenticated, true);
+    assert.equal(statusOk.data.user.username, 'karim.unique');
+
+    // Invalid credentials rejected
+    const badLogin = await apiJson('POST', '/api/auth/login', {
+      identifier: 'karim.unique',
+      password: 'WrongPassword!',
+    }, '');
+    assert.equal(badLogin.status, 401);
+
+    // Logout revokes the session
+    const logout = await apiJson('POST', '/api/auth/logout', {}, webToken);
+    assert.equal(logout.status, 200);
+    const statusAfterLogout = await apiJson('GET', '/api/auth/status', undefined, webToken);
+    assert.equal(statusAfterLogout.data.authenticated, false);
+    assert.equal(statusAfterLogout.data.sessionExpired, false);
+
+    // Forgot password endpoint returns honest guidance without leaking account existence
+    const recover = await apiJson('POST', '/api/auth/recover', {
+      identifier: 'karim.unique',
+    }, '');
+    assert.equal(recover.status, 200);
+    assert.ok(String(recover.data.message).includes('administrateur'));
+
+    // Admin account still works with full permissions
+    const ownerStatus = await apiJson('GET', '/api/auth/status', undefined, ownerToken);
+    assert.equal(ownerStatus.status, 200);
+    assert.equal(ownerStatus.data.authenticated, true);
+    assert.equal(ownerStatus.data.user.role, 'OWNER');
+
+    // Password reset by admin updates credentials and revokes prior sessions
+    const reset = await apiJson('POST', '/api/admin/users/' + encodeURIComponent(String(decision.data.userId)) + '/reset-password', {
+      newPassword: 'ResetPassword!2026',
+    });
+    assert.equal(reset.status, 200);
+
+    const oldSessionCheck = await apiJson('GET', '/api/auth/status', undefined, String(androidLogin.data.token));
+    assert.equal(oldSessionCheck.data.authenticated, false);
+
+    const loginAfterReset = await apiJson('POST', '/api/auth/login', {
+      identifier: 'karim.unique',
+      password: 'ResetPassword!2026',
+      platform: 'WEB',
+    }, '');
+    assert.equal(loginAfterReset.status, 200);
   });
 });

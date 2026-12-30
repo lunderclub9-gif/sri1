@@ -19,6 +19,7 @@ import {
   Save,
   Search,
   ShieldCheck,
+  ShoppingBag,
   Smartphone,
   Trash2,
   Users,
@@ -61,6 +62,7 @@ import {
   inputCls,
 } from '../ui/Primitives';
 import { CompanyLicensePanel } from './CompanyLicensePanel';
+import { CommercialConsolePanel } from './CommercialConsolePanel';
 
 interface AdminOverview {
   company: {
@@ -97,6 +99,7 @@ interface SystemHealth {
 interface AccountRequest {
   id: string;
   fullName: string;
+  username?: string | null;
   email: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   createdAt: string;
@@ -120,8 +123,38 @@ interface GuideDetail extends GuideSummary {
   }>;
 }
 
+interface ConsistencyCheckItem {
+  id: string;
+  category: string;
+  title: string;
+  severity: 'CRITICAL' | 'WARNING' | 'OK';
+  count: number;
+  detail: string;
+}
+
+interface ConsistencyReport {
+  companyId: string;
+  checkedAt: string;
+  overallStatus: 'CRITICAL' | 'WARNING' | 'OK';
+  summary: {
+    totalChecks: number;
+    okCount: number;
+    warningCount: number;
+    criticalCount: number;
+  };
+  checks: ConsistencyCheckItem[];
+  localizationPacks: Array<{
+    countryCode: string;
+    countryName: string;
+    accountingStandard: string;
+    defaultCurrency: string;
+    status: 'IMPLEMENTED_PENDING_CPA_SIGNOFF' | 'FRAMEWORK_ONLY';
+  }>;
+}
+
 type AdminTab =
   | 'company'
+  | 'commercial'
   | 'approvals'
   | 'activities'
   | 'users'
@@ -136,7 +169,7 @@ const ADMIN_TAB_STORAGE_KEY = 'rvt_admin_active_tab_v1';
 const ADMIN_SIDEBAR_STORAGE_KEY = 'rvt_admin_sidebar_collapsed_v1';
 const ADMIN_GROUPS_STORAGE_KEY = 'rvt_admin_collapsed_groups_v1';
 
-const ADMIN_ONLY_TABS: AdminTab[] = ['company', 'users', 'accountRequests', 'backups', 'audit', 'docs', 'diagnostics'];
+const ADMIN_ONLY_TABS: AdminTab[] = ['company', 'commercial', 'users', 'accountRequests', 'backups', 'audit', 'docs', 'diagnostics'];
 
 const PLATFORM_LABELS: Record<string, string> = {
   WINDOWS_ERP: 'Poste Windows',
@@ -170,7 +203,7 @@ function formatUptime(seconds: number): string {
 function readStoredTab(): AdminTab | null {
   try {
     const raw = localStorage.getItem(ADMIN_TAB_STORAGE_KEY);
-    const valid: AdminTab[] = ['company', 'approvals', 'activities', 'users', 'accountRequests', 'devices', 'backups', 'audit', 'docs', 'diagnostics'];
+    const valid: AdminTab[] = ['company', 'commercial', 'approvals', 'activities', 'users', 'accountRequests', 'devices', 'backups', 'audit', 'docs', 'diagnostics'];
     return valid.includes(raw as AdminTab) ? (raw as AdminTab) : null;
   } catch {
     return null;
@@ -238,6 +271,7 @@ export function AdminModule({
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
+  const [consistency, setConsistency] = useState<ConsistencyReport | null>(null);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [accountRequests, setAccountRequests] = useState<AccountRequest[]>([]);
@@ -441,10 +475,18 @@ export function AdminModule({
     setHealthLoading(true);
     setError(null);
     try {
-      const data = await apiRequest<SystemHealth>('/api/admin/diagnostics');
-      setHealth(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossible de vérifier l’état du système.');
+      const [healthRes, consistencyRes] = await Promise.allSettled([
+        apiRequest<SystemHealth>('/api/admin/diagnostics'),
+        apiRequest<ConsistencyReport>('/api/admin/consistency-check'),
+      ]);
+      if (healthRes.status === 'fulfilled') {
+        setHealth(healthRes.value);
+      } else {
+        setError(healthRes.reason instanceof Error ? healthRes.reason.message : 'Impossible de vérifier l’état du système.');
+      }
+      if (consistencyRes.status === 'fulfilled') {
+        setConsistency(consistencyRes.value);
+      }
     } finally {
       setHealthLoading(false);
     }
@@ -969,6 +1011,7 @@ export function AdminModule({
           label: 'Organisation',
           items: [
             ...(canViewAdmin ? [{ key: 'company' as AdminTab, label: 'Configuration', Icon: Building2 }] : []),
+            ...(canViewAdmin ? [{ key: 'commercial' as AdminTab, label: 'Offres & Sociétés', Icon: ShoppingBag }] : []),
             { key: 'activities' as AdminTab, label: 'Activités', Icon: Power },
             ...(canViewApprovals
               ? [{ key: 'approvals' as AdminTab, label: 'Approbations', Icon: ClipboardCheck, badge: pendingApprovalsCount }]
@@ -1118,6 +1161,14 @@ export function AdminModule({
               backupsCount={overview.backups.length}
               onNavigateTab={(target) => selectTab(target)}
               onSaved={() => void load({ silent: true })}
+            />
+          )}
+
+          {/* 1b. Commercial Offers, Multi-Company Portfolio & Revenue Simulator */}
+          {tab === 'commercial' && canViewAdmin && (
+            <CommercialConsolePanel
+              role={role}
+              onCompanyChanged={() => void load({ silent: true })}
             />
           )}
 
@@ -1345,6 +1396,9 @@ export function AdminModule({
                     <div key={request.id} className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel-elevated)]/40 p-4 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0 space-y-1">
                         <p className="font-medium text-sm text-[var(--text-primary)]">{request.fullName}</p>
+                        {request.username && (
+                          <p className="text-xs text-[var(--accent-text)] font-mono">@{request.username}</p>
+                        )}
                         <p className="text-xs text-[var(--text-secondary)] break-all">{request.email}</p>
                         <p className="text-[11px] text-[var(--text-muted)]">Reçue le {new Date(request.createdAt).toLocaleString('fr-FR')}</p>
                         {request.status !== 'PENDING' && <StatusText label={request.status === 'APPROVED' ? 'Approuvée' : 'Rejetée'} tone={request.status === 'APPROVED' ? 'success' : 'danger'} />}
@@ -1899,6 +1953,105 @@ export function AdminModule({
                   title="État indisponible"
                   description="Cliquez sur « Actualiser » pour lancer une vérification."
                 />
+              )}
+
+              {consistency && (
+                <div className="space-y-5 border-t border-[var(--border-subtle)] pt-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <ShieldCheck className="h-5 w-5 text-[var(--accent-text)] mt-0.5 shrink-0" />
+                      <div>
+                        <h4 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                          Contrôle de cohérence &amp; pré-audit
+                        </h4>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          Analyse déterministe de la société active : comptabilité SCF, stocks, trésorerie, fiscalité DGI/G50 et sauvegardes.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-4 text-xs font-mono-tabular">
+                      <span className="text-[var(--success)]">{consistency.summary.okCount} conforme(s)</span>
+                      <span className="text-[var(--warning)]">{consistency.summary.warningCount} vigilance(s)</span>
+                      <span className="text-[var(--danger)]">{consistency.summary.criticalCount} critique(s)</span>
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)]/40">
+                    {consistency.checks.map((item) => (
+                      <div key={item.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span className="font-medium text-[var(--text-primary)]">{item.title}</span>
+                            <span className="text-[11px] text-[var(--text-muted)]">{item.category}</span>
+                          </div>
+                          <p className="mt-1 text-[var(--text-secondary)] leading-relaxed">{item.detail}</p>
+                        </div>
+                        <div className="shrink-0 flex items-center gap-3">
+                          <StatusText
+                            label={
+                              item.severity === 'CRITICAL'
+                                ? 'Critique'
+                                : item.severity === 'WARNING'
+                                ? 'Vigilance'
+                                : 'Conforme'
+                            }
+                            tone={
+                              item.severity === 'CRITICAL'
+                                ? 'danger'
+                                : item.severity === 'WARNING'
+                                ? 'warning'
+                                : 'success'
+                            }
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <h4 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                        Couverture comptable &amp; fiscale par pays
+                      </h4>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Transparence réglementaire : seule la localisation Algérie (DZ) est implémentée dans le moteur actif ; les autres pays sont préparés en architecture uniquement.
+                      </p>
+                    </div>
+                    <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-[var(--bg-panel-elevated)]/60 text-[var(--text-muted)]">
+                          <tr>
+                            <th className="px-4 py-2.5 font-medium">Pays</th>
+                            <th className="px-4 py-2.5 font-medium">Référentiel</th>
+                            <th className="px-4 py-2.5 font-medium">Devise</th>
+                            <th className="px-4 py-2.5 font-medium text-right">Statut réglementaire</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border-subtle)]">
+                          {consistency.localizationPacks.map((pack) => (
+                            <tr key={pack.countryCode} className="bg-[var(--bg-input)]/25">
+                              <td className="px-4 py-2.5 font-medium text-[var(--text-primary)]">
+                                {pack.countryName} <span className="font-mono-tabular text-[var(--text-muted)]">({pack.countryCode})</span>
+                              </td>
+                              <td className="px-4 py-2.5 text-[var(--text-secondary)]">{pack.accountingStandard}</td>
+                              <td className="px-4 py-2.5 font-mono-tabular text-[var(--text-secondary)]">{pack.defaultCurrency}</td>
+                              <td className="px-4 py-2.5 text-right">
+                                <StatusText
+                                  label={
+                                    pack.status === 'IMPLEMENTED_PENDING_CPA_SIGNOFF'
+                                      ? 'Implémenté · validation expert-comptable requise'
+                                      : 'Architecture uniquement'
+                                  }
+                                  tone={pack.status === 'IMPLEMENTED_PENDING_CPA_SIGNOFF' ? 'warning' : 'neutral'}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
               )}
             </Panel>
           )}

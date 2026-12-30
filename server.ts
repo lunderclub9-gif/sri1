@@ -16,7 +16,7 @@ import { accountingRouter } from './server/routes/accounting';
 import { taxRouter } from './server/routes/tax';
 import { companiesRouter } from './server/routes/companies';
 import { payrollRouter } from './server/routes/payroll';
-import { licenseRouter } from './server/routes/license';
+import { licensePublicRouter, licenseRouter } from './server/routes/license';
 import { startMonitoringScheduler } from './server/monitor';
 import {
   createCorsMiddleware,
@@ -101,6 +101,7 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+app.use('/api', licensePublicRouter);
 app.use(attachAuth);
 app.use('/api/auth', authRouter);
 app.use('/api', coreRouter);

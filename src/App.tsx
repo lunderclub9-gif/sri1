@@ -125,6 +125,12 @@ export default function App() {
   const [financeInitialTab, setFinanceInitialTab] = useState<FinanceTabKey>('invoices');
   const [companies, setCompanies] = useState<Array<{ id: string; name: string; isActive: boolean }>>([]);
   const [activeCompanyId, setActiveCompanyId] = useState<string>('default');
+  const [activeCompanyProfile, setActiveCompanyProfile] = useState<{
+    id: string;
+    name: string;
+    logoDataUrl: string;
+    enabledModules: string[];
+  } | null>(null);
   const [companySwitchKey, setCompanySwitchKey] = useState<number>(0);
   const [quickTrigger, setQuickTrigger] = useState<string | null>(null);
   const [contextSel, setContextSel] = useState<ContextSelection | null>(null);
@@ -444,19 +450,38 @@ export default function App() {
       return;
     }
     void runFullSync();
-    void apiRequest<{
-      activeCompanyId: string;
-      companies: Array<{ id: string; name: string; isActive: boolean }>;
-    }>('/api/companies')
-      .then((res) => {
-        setActiveCompanyId(res.activeCompanyId || 'default');
-        setCompanies(Array.isArray(res.companies) ? res.companies : []);
-      })
-      .catch(() => {});
+    const loadCompanyShell = () => {
+      void apiRequest<{
+        activeCompanyId: string;
+        companies: Array<{ id: string; name: string; isActive: boolean }>;
+      }>('/api/companies')
+        .then((res) => {
+          setActiveCompanyId(res.activeCompanyId || 'default');
+          setCompanies(Array.isArray(res.companies) ? res.companies : []);
+        })
+        .catch(() => {});
+      void apiRequest<{
+        id: string;
+        name: string;
+        logoDataUrl: string;
+        enabledModules: string[];
+      }>('/api/companies/current')
+        .then((profile) => {
+          setActiveCompanyProfile(profile);
+        })
+        .catch(() => {});
+    };
+    loadCompanyShell();
+    const onCompanyUpdated = () => {
+      loadCompanyShell();
+      setCompanySwitchKey((k) => k + 1);
+    };
+    window.addEventListener('rvt:company-updated', onCompanyUpdated);
     const timer = window.setInterval(() => {
       void runFullSync();
     }, 60_000);
     return () => {
+      window.removeEventListener('rvt:company-updated', onCompanyUpdated);
       window.clearInterval(timer);
     };
   }, [user, isOffline]);
@@ -471,6 +496,7 @@ export default function App() {
       setActiveCompanyId(res.activeCompanyId);
       setContextSel(null);
       setCompanySwitchKey((k) => k + 1);
+      window.dispatchEvent(new CustomEvent('rvt:company-updated', { detail: { companyId: res.activeCompanyId } }));
       await runFullSync({ manual: true });
     } catch {
       // keep current active company on authorization or network failure
@@ -484,6 +510,8 @@ export default function App() {
     setMemoryCsrfToken(null);
     clearOfflineCacheForLogout();
     setUser(null);
+    setActiveCompanyProfile(null);
+    setCompanies([]);
     setSessionNotice(null);
     setContextSel(null);
     setActiveModule('dashboard');
@@ -647,12 +675,18 @@ export default function App() {
     admin: Settings,
   };
 
+  const enabledModuleSet = activeCompanyProfile?.enabledModules?.length
+    ? new Set([...activeCompanyProfile.enabledModules, 'dashboard', 'admin', 'notifications'])
+    : null;
+
   const navGroups = ENTERPRISE_NAV_GROUPS.map((group) => ({
     id: group.id,
     label: group.label,
     items: group.items.map((item) => {
       const isAdminItem = item.id === 'admin';
       const canAdmin = hasPermission(user.role, 'admin', 'view');
+      const moduleAllowedByCompany =
+        !enabledModuleSet || isAdminItem || item.target === 'notifications' || enabledModuleSet.has(item.target);
       return {
         id: item.id,
         key: item.target as NavModule,
@@ -660,9 +694,11 @@ export default function App() {
         Icon: navIconMap[item.id] || LayoutDashboard,
         adminTab: isAdminItem ? (canAdmin ? 'company' : 'activities') : item.adminTab,
         financeTab: item.financeTab,
-        visible: isAdminItem
-          ? canAdmin || hasPermission(user.role, 'activities', 'view')
-          : hasPermission(user.role, item.permissionResource, 'view'),
+        visible:
+          moduleAllowedByCompany &&
+          (isAdminItem
+            ? canAdmin || hasPermission(user.role, 'activities', 'view')
+            : hasPermission(user.role, item.permissionResource, 'view')),
       };
     }),
   }));
@@ -783,9 +819,13 @@ export default function App() {
             onClick={() => navigateTo('dashboard')}
             className="flex items-center gap-2 sm:gap-2.5 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <img src="/icon.svg" alt="" className="h-6 w-6 sm:h-7 sm:w-7 rounded-lg shrink-0" />
-            <span className="font-display text-xs sm:text-base font-extrabold tracking-[0.1em] sm:tracking-[0.17em] text-[var(--text-primary)] dark:bg-gradient-to-r dark:from-white dark:via-[#f3dce7] dark:to-[#d875a1] dark:bg-clip-text dark:text-transparent">
-              {t.brand}
+            <img
+              src={activeCompanyProfile?.logoDataUrl || '/icon.svg'}
+              alt=""
+              className="h-6 w-6 sm:h-7 sm:w-7 rounded-lg shrink-0 object-contain"
+            />
+            <span className="font-display text-xs sm:text-base font-extrabold tracking-[0.1em] sm:tracking-[0.17em] text-[var(--text-primary)] dark:bg-gradient-to-r dark:from-white dark:via-[#f3dce7] dark:to-[#d875a1] dark:bg-clip-text dark:text-transparent max-w-[160px] sm:max-w-[240px] truncate">
+              {activeCompanyProfile?.name?.trim() || t.brand}
             </span>
           </button>
         </div>
@@ -965,9 +1005,13 @@ export default function App() {
             {!sidebarCollapsed && (
               <div className="mb-5 space-y-2.5">
                 <div className="rounded-2xl border border-[var(--border-subtle)] dark:border-white/[0.07] bg-[var(--bg-panel-elevated)] dark:bg-gradient-to-br dark:from-[#341326]/70 dark:via-[#1a111b]/70 dark:to-[#100d14]/70 px-4 py-3.5 dark:shadow-[inset_0_1px_0_rgba(255,255,255,.045),0_14px_30px_-24px_rgba(148,27,75,.7)]">
-                  <p className="mb-1.5 text-[10px] font-bold tracking-[0.18em] text-[var(--accent-text)] dark:text-[#d98bad]">REVÊTEMENT</p>
+                  <p className="mb-1.5 text-[10px] font-bold tracking-[0.18em] text-[var(--accent-text)] dark:text-[#d98bad] truncate">
+                    {activeCompanyProfile?.name?.trim() || 'REVÊTEMENT'}
+                  </p>
                   <p className="text-[10px] font-medium leading-relaxed tracking-[0.11em] text-[var(--text-secondary)] dark:text-[var(--text-muted)]">
-                    PEINTURE • DÉCORATION • PROTECTION
+                    {activeCompanyProfile?.name?.trim() && activeCompanyProfile.name.trim().toUpperCase() !== 'REVÊTEMENT'
+                      ? 'PROPULSÉ PAR REVÊTEMENT ERP'
+                      : 'PEINTURE • DÉCORATION • PROTECTION'}
                   </p>
                 </div>
                 {companies.length > 1 && (

@@ -8,6 +8,21 @@ import {
   getConfiguredLicensePublicKey,
   parseLicenseTokenInput,
 } from '../license';
+import {
+  ANNUAL_DISCOUNT_RATE,
+  COMMERCIAL_PLAN_MAP,
+  COMMERCIAL_PLANS,
+  computePlanTotalMinor,
+} from '../../src/domain/plans';
+
+export const licensePublicRouter = Router();
+// Public commercial plan catalog (shared by welcome showcase and admin console; contains zero secrets).
+licensePublicRouter.get('/license/plans', (_req, res) => {
+  res.json({
+    annualDiscountRate: ANNUAL_DISCOUNT_RATE,
+    plans: COMMERCIAL_PLANS,
+  });
+});
 
 export const licenseRouter = Router();
 licenseRouter.use(requireAuth);
@@ -359,3 +374,146 @@ licenseRouter.post('/license/devices/:id/replace', (req, res) => {
 
   res.status(201).json({ replacedDeviceId: oldDeviceId, newDeviceId, replacedAt: now });
 });
+
+function mapCommercialOrderRow(r: Record<string, unknown>) {
+  return {
+    id: String(r.id),
+    companyId: String(r.company_id),
+    companyName: String(r.company_name),
+    planCode: String(r.plan_code),
+    billingCycle: String(r.billing_cycle),
+    currency: String(r.currency),
+    amountMinor: Number(r.amount_minor),
+    requestedDevices: Number(r.requested_devices),
+    requestedUsers: Number(r.requested_users),
+    contactName: String(r.contact_name),
+    contactEmail: String(r.contact_email),
+    contactPhone: String(r.contact_phone || ''),
+    notes: String(r.notes || ''),
+    status: String(r.status),
+    createdBy: String(r.created_by),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+licenseRouter.get('/license/orders', (req, res) => {
+  if (!requireCompanyAdmin(req.auth!.user.role)) {
+    res.status(403).json({ error: 'Accès réservé au dirigeant ou à un administrateur.' });
+    return;
+  }
+  const db = getDb();
+  const companyId = getActiveCompanyId(req);
+  const scopeAll = req.auth!.user.role === 'OWNER' && req.query.scope === 'all';
+  const rows = scopeAll
+    ? (db.prepare('SELECT * FROM commercial_orders ORDER BY created_at DESC LIMIT 100').all() as Array<Record<string, unknown>>)
+    : (db
+        .prepare('SELECT * FROM commercial_orders WHERE company_id = ? ORDER BY created_at DESC LIMIT 50')
+        .all(companyId) as Array<Record<string, unknown>>);
+  res.json({ orders: rows.map(mapCommercialOrderRow) });
+});
+
+licenseRouter.post('/license/orders', (req, res) => {
+  if (!requireCompanyAdmin(req.auth!.user.role)) {
+    res.status(403).json({ error: 'Seul le dirigeant ou un administrateur peut enregistrer une commande de licence.' });
+    return;
+  }
+  const schema = z.object({
+    planCode: z.enum(['TRIAL', 'STANDARD', 'PRO', 'ENTERPRISE']),
+    billingCycle: z.enum(['MONTHLY', 'ANNUAL']).default('ANNUAL'),
+    currency: z.enum(['DZD', 'EUR', 'USD']).default('DZD'),
+    contactName: z.string().trim().min(2, 'Nom du contact requis.').max(120),
+    contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160),
+    contactPhone: z.string().trim().max(40).optional().default(''),
+    notes: z.string().trim().max(500).optional().default(''),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Demande commerciale invalide.' });
+    return;
+  }
+
+  const db = getDb();
+  const companyId = getActiveCompanyId(req);
+  const company = db.prepare('SELECT name FROM companies WHERE id = ?').get(companyId) as { name?: string } | undefined;
+  const companyName = String(company?.name || companyId);
+  const plan = COMMERCIAL_PLAN_MAP[parsed.data.planCode];
+  // Always compute amount server-side from the canonical plan catalog.
+  const amountMinor = computePlanTotalMinor(parsed.data.planCode, parsed.data.billingCycle, parsed.data.currency);
+  const id = `ORD-${new Date().getUTCFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+  const now = new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO commercial_orders (
+       id, company_id, company_name, plan_code, billing_cycle, currency, amount_minor,
+       requested_devices, requested_users, contact_name, contact_email, contact_phone,
+       notes, status, created_by, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?, ?, ?)`
+  ).run(
+    id,
+    companyId,
+    companyName,
+    plan.code,
+    parsed.data.billingCycle,
+    parsed.data.currency,
+    amountMinor,
+    plan.maxDevices,
+    plan.maxUsers,
+    parsed.data.contactName,
+    parsed.data.contactEmail.toLowerCase(),
+    parsed.data.contactPhone,
+    parsed.data.notes,
+    req.auth!.user.fullName,
+    now,
+    now
+  );
+
+  logAudit(
+    req.auth!.user.fullName,
+    req.auth!.user.role,
+    'COMMERCIAL_ORDER_CREATED',
+    'admin',
+    id,
+    `Commande de licence ${plan.code} (${parsed.data.billingCycle}) enregistrée pour « ${companyName} ».`,
+    { companyId, sessionId: req.auth!.sessionId }
+  );
+
+  const row = db.prepare('SELECT * FROM commercial_orders WHERE id = ?').get(id) as Record<string, unknown>;
+  res.status(201).json(mapCommercialOrderRow(row));
+});
+
+licenseRouter.patch('/license/orders/:id/status', (req, res) => {
+  if (req.auth!.user.role !== 'OWNER') {
+    res.status(403).json({ error: 'Seul le Propriétaire peut modifier le statut d’une commande commerciale.' });
+    return;
+  }
+  const schema = z.object({
+    status: z.enum(['REQUESTED', 'QUOTED', 'FULFILLED', 'CANCELLED']),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Statut de commande invalide.' });
+    return;
+  }
+  const db = getDb();
+  const id = String(req.params.id);
+  const existing = db.prepare('SELECT * FROM commercial_orders WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Commande introuvable.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  db.prepare('UPDATE commercial_orders SET status = ?, updated_at = ? WHERE id = ?').run(parsed.data.status, now, id);
+  logAudit(
+    req.auth!.user.fullName,
+    req.auth!.user.role,
+    'COMMERCIAL_ORDER_UPDATED',
+    'admin',
+    id,
+    `Statut commande ${id} mis à jour : ${String(existing.status)} → ${parsed.data.status}.`,
+    { companyId: String(existing.company_id), sessionId: req.auth!.sessionId }
+  );
+  const updated = db.prepare('SELECT * FROM commercial_orders WHERE id = ?').get(id) as Record<string, unknown>;
+  res.json(mapCommercialOrderRow(updated));
+});
+

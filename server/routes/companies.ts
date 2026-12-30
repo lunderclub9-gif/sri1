@@ -92,15 +92,89 @@ companiesRouter.get('/companies', (req, res) => {
   });
 });
 
+// Commercial portfolio overview across all active client companies (OWNER only)
+companiesRouter.get('/companies/summary', (req, res) => {
+  const user = req.auth!.user;
+  if (user.role !== 'OWNER') {
+    res.status(403).json({ error: 'Seul le Propriétaire peut consulter le portefeuille multi-sociétés.' });
+    return;
+  }
+  const db = getDb();
+  const activeCompanyId = getActiveCompanyId(req);
+  const rows = db
+    .prepare('SELECT * FROM companies WHERE is_active = 1 ORDER BY created_at ASC')
+    .all() as Array<Record<string, unknown>>;
+
+  const items = rows.map((r) => {
+    const companyId = String(r.id);
+    const lic = db
+      .prepare(
+        `SELECT id, plan_code, status, max_devices, expires_at
+         FROM company_licenses
+         WHERE company_id = ?
+         ORDER BY activated_at DESC
+         LIMIT 1`
+      )
+      .get(companyId) as
+      | { id: string; plan_code: string; status: string; max_devices: number; expires_at: string }
+      | undefined;
+
+    const usersRow = db
+      .prepare(
+        `SELECT COUNT(DISTINCT m.user_id) AS cnt
+         FROM company_memberships m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.company_id = ? AND u.is_active = 1`
+      )
+      .get(companyId) as { cnt: number };
+
+    const activeDevicesRow = lic
+      ? (db
+          .prepare("SELECT COUNT(*) AS cnt FROM license_devices WHERE company_id = ? AND license_id = ? AND status = 'ACTIVE'")
+          .get(companyId, lic.id) as { cnt: number })
+      : { cnt: 0 };
+
+    const ordersRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM commercial_orders WHERE company_id = ? AND status IN ('REQUESTED','QUOTED')")
+      .get(companyId) as { cnt: number };
+
+    const enabledModules = parseEnabledModules(r.enabled_modules_json);
+    return {
+      ...mapCompany(r),
+      usersCount: Number(usersRow?.cnt || 0),
+      activeDevicesCount: Number(activeDevicesRow?.cnt || 0),
+      openOrdersCount: Number(ordersRow?.cnt || 0),
+      enabledModulesCount: enabledModules.length,
+      license: lic
+        ? {
+            planCode: String(lic.plan_code),
+            status: String(lic.status),
+            maxDevices: Number(lic.max_devices),
+            expiresAt: String(lic.expires_at),
+          }
+        : null,
+    };
+  });
+
+  res.json({ activeCompanyId, companies: items });
+});
+
 const createCompanySchema = z.object({
   name: z.string().trim().min(2, 'Nom de société requis (minimum 2 caractères).').max(140),
+  legalForm: z.string().trim().max(40).optional().default(''),
   taxRegime: z.enum(['REEL_TVA', 'IFU', 'EXEMPT']).default('REEL_TVA'),
   rcNumber: z.string().trim().max(64).optional().default(''),
   nif: z.string().trim().max(64).optional().default(''),
   nis: z.string().trim().max(64).optional().default(''),
   aiNumber: z.string().trim().max(64).optional().default(''),
-  currency: z.string().trim().min(3).max(8).default('DZD'),
-  defaultTvaBps: z.number().int().min(0).max(10000).default(0),
+  address: z.string().trim().max(240).optional().default(''),
+  phone: z.string().trim().max(40).optional().default(''),
+  email: z.string().trim().email('Adresse e-mail invalide.').optional().or(z.literal('')),
+  currency: z.enum(['DZD', 'EUR', 'USD', 'MAD', 'TND']).default('DZD'),
+  defaultTvaBps: z.number().int().min(0).max(5000).default(1900),
+  invoicePrefix: z.string().trim().regex(/^[A-Za-z0-9_-]{2,12}$/).optional(),
+  quotePrefix: z.string().trim().regex(/^[A-Za-z0-9_-]{2,12}$/).optional(),
+  enabledModules: z.array(z.enum(ALL_MODULE_KEYS)).min(2).optional(),
 });
 
 companiesRouter.post('/companies', (req, res) => {
@@ -118,19 +192,35 @@ companiesRouter.post('/companies', (req, res) => {
   const id = `cmp-${crypto.randomUUID().slice(0, 10)}`;
   const now = new Date().toISOString();
 
+  const enabledModulesJson = JSON.stringify(
+    parsed.data.enabledModules
+      ? Array.from(new Set([...parsed.data.enabledModules, 'dashboard', 'admin']))
+      : [...ALL_MODULE_KEYS]
+  );
+
   db.prepare(
-    `INSERT INTO companies (id, name, tax_regime, rc_number, nif, nis, ai_number, currency, default_tva_bps, is_active, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+    `INSERT INTO companies (
+       id, name, legal_form, tax_regime, rc_number, nif, nis, ai_number,
+       address, phone, email, currency, default_tva_bps, invoice_prefix, quote_prefix,
+       enabled_modules_json, is_active, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
   ).run(
     id,
     parsed.data.name,
+    parsed.data.legalForm,
     parsed.data.taxRegime,
     parsed.data.rcNumber,
     parsed.data.nif,
     parsed.data.nis,
     parsed.data.aiNumber,
+    parsed.data.address,
+    parsed.data.phone,
+    parsed.data.email || '',
     parsed.data.currency,
     parsed.data.defaultTvaBps,
+    (parsed.data.invoicePrefix || 'FAC').toUpperCase(),
+    (parsed.data.quotePrefix || 'DEV').toUpperCase(),
+    enabledModulesJson,
     now,
     now
   );

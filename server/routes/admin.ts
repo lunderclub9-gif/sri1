@@ -5,10 +5,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 import ExcelJS from 'exceljs';
 import { BACKUP_DIR, DATA_DIR, UPLOAD_DIR, createDatabaseBackup, deleteBackup, getDb, logAudit, restoreFromBackup, verifyBackupIntegrity } from '../db';
-import { getActiveCompanyId, hashPassword, mapUserRow, requireAuth, requirePermission } from '../auth';
+import { getActiveCompanyId, hashPassword, mapUserRow, normalizeUsername, requireAuth, requirePermission, USERNAME_REGEX } from '../auth';
 import { sanitizeFileName } from '../security';
 import { BUSINESS_GUIDES } from '../businessGuides';
 import { allocateProjectMetricsByActivity } from '../../src/domain/finance';
+import { ALGERIA_CASH_TVA_THRESHOLD_MINOR, LOCALIZATION_PACKS } from '../../src/domain/localization';
 import type { ProjectActivityLink } from '../../src/types/domain';
 
 export const adminRouter = Router();
@@ -529,7 +530,7 @@ adminRouter.get('/admin/overview', requirePermission('admin', 'view'), (req, res
 adminRouter.get('/admin/account-requests', requirePermission('admin', 'manage'), (req, res) => {
   const companyId = getActiveCompanyId(req);
   const rows = getDb().prepare(
-    `SELECT id, full_name AS fullName, email, status, created_at AS createdAt,
+    `SELECT id, full_name AS fullName, username, email, status, created_at AS createdAt,
             reviewed_at AS reviewedAt, reviewed_by AS reviewedBy, decision_note AS decisionNote
      FROM account_requests WHERE company_id = ? ORDER BY
        CASE status WHEN 'PENDING' THEN 0 WHEN 'APPROVED' THEN 1 ELSE 2 END, created_at DESC
@@ -576,6 +577,17 @@ adminRouter.post('/admin/account-requests/:id/decision', requirePermission('admi
         res.status(409).json({ error: 'Cette adresse e-mail est déjà associée à un compte. La demande reste en attente.' });
         return;
       }
+      const reqUsername = normalizeUsername(request.username);
+      if (reqUsername) {
+        const dupUsername = db
+          .prepare("SELECT id FROM users WHERE username IS NOT NULL AND username != '' AND LOWER(username) = ?")
+          .get(reqUsername);
+        if (dupUsername) {
+          db.exec('ROLLBACK;');
+          res.status(409).json({ error: "Ce nom d'utilisateur est déjà associé à un compte. La demande reste en attente." });
+          return;
+        }
+      }
       if (!request.password_salt || !request.password_hash) {
         db.exec('ROLLBACK;');
         res.status(409).json({ error: 'La demande ne contient plus de données d’authentification valides.' });
@@ -583,12 +595,12 @@ adminRouter.post('/admin/account-requests/:id/decision', requirePermission('admi
       }
       createdUserId = `u-${crypto.randomUUID().slice(0, 12)}`;
       const fullName = String(request.full_name);
-      const initials = fullName.split(/\\s+/).filter(Boolean).map((part) => part[0]).join('').toUpperCase().slice(0, 2) || 'RV';
+      const initials = fullName.split(/\s+/).filter(Boolean).map((part) => part[0]).join('').toUpperCase().slice(0, 2) || 'RV';
       db.prepare(
         `INSERT INTO users
-         (id, email, full_name, role, title, phone, avatar_initials, password_salt, password_hash, is_active, created_at)
-         VALUES (?, ?, ?, 'EMPLOYEE', 'Collaborateur', '', ?, ?, ?, 1, ?)`
-      ).run(createdUserId, email, fullName, initials, String(request.password_salt), String(request.password_hash), now);
+         (id, email, username, full_name, role, title, phone, avatar_initials, password_salt, password_hash, is_active, created_at)
+         VALUES (?, ?, ?, ?, 'EMPLOYEE', 'Collaborateur', '', ?, ?, ?, 1, ?)`
+      ).run(createdUserId, email, reqUsername || null, fullName, initials, String(request.password_salt), String(request.password_hash), now);
       db.prepare(
         `INSERT INTO company_memberships (user_id, company_id, role, created_at)
          VALUES (?, ?, 'EMPLOYEE', ?)`
@@ -695,6 +707,7 @@ adminRouter.patch('/admin/company', requirePermission('admin', 'manage'), (req, 
 adminRouter.post('/admin/users', requirePermission('admin', 'manage'), (req, res) => {
   const schema = z.object({
     fullName: z.string().min(2).max(100),
+    username: z.string().trim().max(40).optional(),
     email: z.string().email(),
     role: z.enum(['ADMIN', 'MANAGER', 'SUPERVISOR', 'ACCOUNTANT', 'EMPLOYEE']),
     title: z.string().min(2).max(80),
@@ -704,6 +717,13 @@ adminRouter.post('/admin/users', requirePermission('admin', 'manage'), (req, res
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Compte invalide.' });
+    return;
+  }
+  const normalizedUsername = normalizeUsername(parsed.data.username);
+  if (normalizedUsername && !USERNAME_REGEX.test(normalizedUsername)) {
+    res.status(400).json({
+      error: "Le nom d'utilisateur doit contenir entre 3 et 40 caractères (lettres, chiffres, point, tiret ou souligné).",
+    });
     return;
   }
   const db = getDb();
@@ -719,15 +739,15 @@ adminRouter.post('/admin/users', requirePermission('admin', 'manage'), (req, res
   const now = new Date().toISOString();
   try {
     db.prepare(
-      `INSERT INTO users (id, email, full_name, role, title, phone, avatar_initials, password_salt, password_hash, is_active, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
-    ).run(id, parsed.data.email.trim().toLowerCase(), parsed.data.fullName.trim(), parsed.data.role, parsed.data.title.trim(), parsed.data.phone || '', initials, salt, hash, now);
+      `INSERT INTO users (id, email, username, full_name, role, title, phone, avatar_initials, password_salt, password_hash, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+    ).run(id, parsed.data.email.trim().toLowerCase(), normalizedUsername || null, parsed.data.fullName.trim(), parsed.data.role, parsed.data.title.trim(), parsed.data.phone || '', initials, salt, hash, now);
     db.prepare(
       `INSERT OR IGNORE INTO company_memberships (user_id, company_id, role, created_at)
        VALUES (?, ?, ?, ?)`
     ).run(id, companyId, parsed.data.role, now);
   } catch {
-    res.status(409).json({ error: 'Un compte existe déjà avec cette adresse e-mail.' });
+    res.status(409).json({ error: "Un compte existe déjà avec cette adresse e-mail ou ce nom d'utilisateur." });
     return;
   }
   logAudit(req.auth!.user.fullName, req.auth!.user.role, 'USER_CREATED', 'user', id, `Création du compte ${parsed.data.fullName.trim()} (${parsed.data.role}).`, { companyId, sessionId: req.auth?.sessionId });
@@ -738,6 +758,7 @@ adminRouter.patch('/admin/users/:id', requirePermission('admin', 'manage'), (req
   const id = String(req.params.id);
   const schema = z.object({
     fullName: z.string().min(2, 'Nom complet de 2 caractères minimum.').max(100),
+    username: z.string().trim().max(40).optional(),
     email: z.string().email('Adresse e-mail invalide.'),
     role: z.enum(['OWNER', 'ADMIN', 'MANAGER', 'SUPERVISOR', 'ACCOUNTANT', 'EMPLOYEE']),
     title: z.string().min(2, 'Fonction de 2 caractères minimum.').max(80),
@@ -746,6 +767,15 @@ adminRouter.patch('/admin/users/:id', requirePermission('admin', 'manage'), (req
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Informations de compte invalides.' });
+    return;
+  }
+
+  const hasUsernameField = Object.prototype.hasOwnProperty.call(req.body || {}, 'username');
+  const normalizedUsername = hasUsernameField ? normalizeUsername(parsed.data.username) : undefined;
+  if (normalizedUsername && !USERNAME_REGEX.test(normalizedUsername)) {
+    res.status(400).json({
+      error: "Le nom d'utilisateur doit contenir entre 3 et 40 caractères (lettres, chiffres, point, tiret ou souligné).",
+    });
     return;
   }
 
@@ -785,6 +815,19 @@ adminRouter.patch('/admin/users/:id', requirePermission('admin', 'manage'), (req
     return;
   }
 
+  if (normalizedUsername) {
+    const dupUsername = db
+      .prepare("SELECT id FROM users WHERE username IS NOT NULL AND username != '' AND LOWER(username) = ? AND id != ?")
+      .get(normalizedUsername, id);
+    if (dupUsername) {
+      res.status(409).json({ error: "Un autre compte utilise déjà ce nom d'utilisateur." });
+      return;
+    }
+  }
+
+  const nextUsername = hasUsernameField
+    ? (normalizedUsername || null)
+    : (target.username ? String(target.username) : null);
   const nextName = parsed.data.fullName.trim();
   const nextTitle = parsed.data.title.trim();
   const nextPhone = (parsed.data.phone ?? String(target.phone || '')).trim();
@@ -798,9 +841,9 @@ adminRouter.patch('/admin/users/:id', requirePermission('admin', 'manage'), (req
 
   db.prepare(
     `UPDATE users
-     SET full_name = ?, email = ?, role = ?, title = ?, phone = ?, avatar_initials = ?
+     SET full_name = ?, username = ?, email = ?, role = ?, title = ?, phone = ?, avatar_initials = ?
      WHERE id = ?`
-  ).run(nextName, nextEmail, parsed.data.role, nextTitle, nextPhone, initials, id);
+  ).run(nextName, nextUsername, nextEmail, parsed.data.role, nextTitle, nextPhone, initials, id);
 
   logAudit(
     req.auth!.user.fullName,
@@ -1116,4 +1159,190 @@ adminRouter.get('/admin/diagnostics', requirePermission('admin', 'view'), (_req,
     timestamp: new Date().toISOString(),
   });
 });
+
+// --- DETERMINISTIC ENTERPRISE CONSISTENCY & PRE-AUDIT CHECK (Zero AI required) ---
+adminRouter.get('/admin/consistency-check', requirePermission('admin', 'view'), (req, res) => {
+  const db = getDb();
+  const companyId = getActiveCompanyId(req);
+  const today = new Date().toISOString().slice(0, 10);
+  const in30Days = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
+  type CheckSeverity = 'CRITICAL' | 'WARNING' | 'OK';
+  interface ConsistencyCheckItem {
+    id: string;
+    category: string;
+    title: string;
+    severity: CheckSeverity;
+    count: number;
+    detail: string;
+  }
+
+  const checks: ConsistencyCheckItem[] = [];
+
+  // 1. Unbalanced SCF journal entries
+  const unbalancedEntries = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM journal_entries
+       WHERE company_id = ? AND status != 'REVERSED' AND total_debit_minor != total_credit_minor`
+    )
+    .get(companyId) as { cnt: number };
+  const unbalancedCount = Number(unbalancedEntries?.cnt || 0);
+  checks.push({
+    id: 'scf-balance',
+    category: 'Comptabilité SCF',
+    title: 'Équilibre débit / crédit des écritures',
+    severity: unbalancedCount > 0 ? 'CRITICAL' : 'OK',
+    count: unbalancedCount,
+    detail:
+      unbalancedCount > 0
+        ? `${unbalancedCount} écriture(s) déséquilibrée(s) détectée(s) dans cette société.`
+        : 'Toutes les écritures actives respectent la partie double.',
+  });
+
+  // 2. Negative stock balances
+  const negStock = db
+    .prepare('SELECT COUNT(*) AS cnt FROM stock_products WHERE company_id = ? AND available_qty < 0')
+    .get(companyId) as { cnt: number };
+  const negStockCount = Number(negStock?.cnt || 0);
+  checks.push({
+    id: 'stock-negative',
+    category: 'Stocks',
+    title: 'Produits en stock négatif',
+    severity: negStockCount > 0 ? 'WARNING' : 'OK',
+    count: negStockCount,
+    detail:
+      negStockCount > 0
+        ? `${negStockCount} référence(s) présentent une quantité négative à régulariser.`
+        : 'Aucun solde de stock négatif.',
+  });
+
+  // 3. Overdue unpaid invoices
+  const overdueInv = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM invoices
+       WHERE company_id = ? AND type = 'INVOICE' AND status != 'CANCELLED'
+         AND paid_minor < total_ttc_minor AND due_date < ?`
+    )
+    .get(companyId, today) as { cnt: number };
+  const overdueCount = Number(overdueInv?.cnt || 0);
+  checks.push({
+    id: 'invoices-overdue',
+    category: 'Trésorerie',
+    title: 'Factures clients échues non soldées',
+    severity: overdueCount > 0 ? 'WARNING' : 'OK',
+    count: overdueCount,
+    detail:
+      overdueCount > 0
+        ? `${overdueCount} facture(s) ont dépassé leur échéance et nécessitent une relance.`
+        : 'Aucune facture échue en retard de règlement.',
+  });
+
+  // 4. Algerian DGI cash TVA deductibility threshold check on supplier payments (> 1,000,000 DZD)
+  const companyRow = db
+    .prepare('SELECT currency, nif, rc_number FROM companies WHERE id = ?')
+    .get(companyId) as { currency?: string; nif?: string; rc_number?: string } | undefined;
+  const isDzd = (companyRow?.currency || 'DZD').toUpperCase() === 'DZD';
+  const cashLimitRow = isDzd
+    ? (db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM expenses
+           WHERE company_id = ? AND amount_ttc_minor > ? AND status = 'APPROVED'`
+        )
+        .get(companyId, ALGERIA_CASH_TVA_THRESHOLD_MINOR) as { cnt: number })
+    : { cnt: 0 };
+  const largeExpenseCount = Number(cashLimitRow?.cnt || 0);
+  checks.push({
+    id: 'dz-g50-cash-review',
+    category: 'Fiscalité DZ / G50',
+    title: 'Dépenses > 1 000 000 DA (contrôle mode de règlement)',
+    severity: largeExpenseCount > 0 ? 'WARNING' : 'OK',
+    count: largeExpenseCount,
+    detail:
+      largeExpenseCount > 0
+        ? `${largeExpenseCount} dépense(s) approuvée(s) dépassent 1 000 000 DA TTC : vérifiez la traçabilité bancaire pour conserver le droit à déduction TVA.`
+        : isDzd
+        ? 'Aucune dépense approuvée ne dépasse le seuil de vigilance espèces de 1 000 000 DA.'
+        : 'Contrôle seuil espèces DZD non applicable pour la devise active.',
+  });
+
+  // 5. Missing fiscal identity (NIF / RC)
+  const missingFiscal = !String(companyRow?.nif || '').trim() || !String(companyRow?.rc_number || '').trim();
+  checks.push({
+    id: 'company-fiscal-id',
+    category: 'Conformité',
+    title: 'Identifiants fiscaux de la société (NIF & RC)',
+    severity: missingFiscal ? 'WARNING' : 'OK',
+    count: missingFiscal ? 1 : 0,
+    detail: missingFiscal
+      ? 'Complétez le NIF et le RC dans Administration → Configuration pour des factures conformes.'
+      : 'NIF et RC renseignés.',
+  });
+
+  // 6. Expiring employee contracts within 30 days
+  const expEmpContracts = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM employees
+       WHERE company_id = ? AND status = 'ACTIVE' AND contract_end_date IS NOT NULL
+         AND contract_end_date != '' AND contract_end_date <= ?`
+    )
+    .get(companyId, in30Days) as { cnt: number };
+  const expEmpCount = Number(expEmpContracts?.cnt || 0);
+  checks.push({
+    id: 'hr-contract-expiry',
+    category: 'Ressources humaines',
+    title: 'Contrats collaborateurs arrivant à échéance (30 j)',
+    severity: expEmpCount > 0 ? 'WARNING' : 'OK',
+    count: expEmpCount,
+    detail:
+      expEmpCount > 0
+        ? `${expEmpCount} contrat(s) salarié arrivent à échéance sous 30 jours ou sont dépassés.`
+        : 'Aucun contrat collaborateur proche de l’échéance.',
+  });
+
+  // 7. Backup recency (> 7 days or missing)
+  const latestBackup = db
+    .prepare('SELECT created_at FROM backup_records ORDER BY created_at DESC LIMIT 1')
+    .get() as { created_at?: string } | undefined;
+  const backupAgeDays = latestBackup?.created_at
+    ? Math.floor((Date.now() - Date.parse(latestBackup.created_at)) / 86_400_000)
+    : null;
+  const backupStale = backupAgeDays === null || backupAgeDays > 7;
+  checks.push({
+    id: 'backup-recency',
+    category: 'Continuité',
+    title: 'Fraîcheur des sauvegardes locales',
+    severity: backupAgeDays === null ? 'CRITICAL' : backupStale ? 'WARNING' : 'OK',
+    count: backupAgeDays === null ? 0 : backupAgeDays,
+    detail:
+      backupAgeDays === null
+        ? 'Aucune sauvegarde trouvée : créez immédiatement une sauvegarde complète.'
+        : backupStale
+        ? `Dernière sauvegarde effectuée il y a ${backupAgeDays} jour(s). Planifiez une sauvegarde récente.`
+        : `Dernière sauvegarde récente (${backupAgeDays} jour(s)).`,
+  });
+
+  const criticalCount = checks.filter((c) => c.severity === 'CRITICAL').length;
+  const warningCount = checks.filter((c) => c.severity === 'WARNING').length;
+
+  res.json({
+    companyId,
+    checkedAt: new Date().toISOString(),
+    overallStatus: criticalCount > 0 ? 'CRITICAL' : warningCount > 0 ? 'WARNING' : 'OK',
+    summary: {
+      totalChecks: checks.length,
+      okCount: checks.filter((c) => c.severity === 'OK').length,
+      warningCount,
+      criticalCount,
+    },
+    checks,
+    localizationPacks: LOCALIZATION_PACKS.map((p) => ({
+      countryCode: p.countryCode,
+      countryName: p.countryName,
+      accountingStandard: p.accountingStandard,
+      defaultCurrency: p.defaultCurrency,
+      status: p.status,
+    })),
+  });
+});
+
 

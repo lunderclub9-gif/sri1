@@ -753,6 +753,14 @@ function runMigrations(db: DatabaseSync): void {
       ON account_requests(company_id, email) WHERE status = 'PENDING';
   `);
   // Safe additive column upgrades — preserves 100% of existing data
+  ensureColumn(db, 'users', 'username', 'TEXT');
+  ensureColumn(db, 'account_requests', 'username', 'TEXT');
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique
+      ON users(LOWER(username)) WHERE username IS NOT NULL AND username != '';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_account_requests_pending_username
+      ON account_requests(company_id, LOWER(username)) WHERE status = 'PENDING' AND username IS NOT NULL AND username != '';
+  `);
   ensureColumn(db, 'company_settings', 'auto_backup_enabled', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(db, 'company_settings', 'auto_backup_interval_hours', 'INTEGER NOT NULL DEFAULT 24');
   ensureColumn(db, 'assets', 'registration_number', "TEXT NOT NULL DEFAULT ''");
@@ -1343,6 +1351,29 @@ function runMigrations(db: DatabaseSync): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_license_devices_lookup ON license_devices(company_id, license_id, status);
+
+    CREATE TABLE IF NOT EXISTS commercial_orders (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      company_name TEXT NOT NULL,
+      plan_code TEXT NOT NULL,
+      billing_cycle TEXT NOT NULL CHECK (billing_cycle IN ('MONTHLY','ANNUAL')) DEFAULT 'ANNUAL',
+      currency TEXT NOT NULL DEFAULT 'DZD',
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+      requested_devices INTEGER NOT NULL DEFAULT 5 CHECK (requested_devices >= 1),
+      requested_users INTEGER NOT NULL DEFAULT 12 CHECK (requested_users >= 1),
+      contact_name TEXT NOT NULL,
+      contact_email TEXT NOT NULL,
+      contact_phone TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL CHECK (status IN ('REQUESTED','QUOTED','FULFILLED','CANCELLED')) DEFAULT 'REQUESTED',
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_commercial_orders_company ON commercial_orders(company_id, created_at DESC);
   `);
 }
 

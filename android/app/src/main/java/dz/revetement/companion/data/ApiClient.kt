@@ -264,7 +264,8 @@ class ApiClient(private val sessionStore: SessionStore) {
         fullName: String,
         email: String,
         password: String,
-        deviceName: String
+        deviceName: String,
+        username: String = ""
     ): AuthResult = withContext(Dispatchers.IO) {
         val payload = JSONObject()
             .put("fullName", fullName.trim())
@@ -272,6 +273,9 @@ class ApiClient(private val sessionStore: SessionStore) {
             .put("password", password)
             .put("deviceName", deviceName)
             .put("platform", "ANDROID_COMPANION")
+        if (username.isNotBlank()) {
+            payload.put("username", username.trim().lowercase())
+        }
 
         val req = Request.Builder()
             .url("${baseUrl()}/api/auth/setup")
@@ -305,6 +309,76 @@ class ApiClient(private val sessionStore: SessionStore) {
         }
     }
 
+    suspend fun requestAccount(
+        fullName: String,
+        username: String,
+        email: String,
+        password: String
+    ): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("fullName", fullName.trim())
+            .put("username", username.trim().lowercase())
+            .put("email", email.trim().lowercase())
+            .put("password", password)
+
+        val req = Request.Builder()
+            .url("${baseUrl()}/api/auth/request-account")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+
+        try {
+            client.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val body = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                if (!res.isSuccessful) {
+                    throw IllegalStateException(
+                        body.optString("error", "Impossible de créer le compte pour le moment.")
+                    )
+                }
+                body.optString(
+                    "message",
+                    "Demande enregistrée avec succès. Votre compte sera activé dès sa validation par l’administrateur."
+                )
+            }
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException(describeNetworkError(e))
+        }
+    }
+
+    suspend fun requestPasswordRecovery(identifier: String): String = withContext(Dispatchers.IO) {
+        val trimmed = identifier.trim()
+        val payload = JSONObject()
+            .put("identifier", trimmed)
+            .put("email", trimmed)
+
+        val req = Request.Builder()
+            .url("${baseUrl()}/api/auth/recover")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+
+        try {
+            client.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val body = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                if (!res.isSuccessful) {
+                    throw IllegalStateException(
+                        body.optString("error", "Impossible de traiter votre demande pour le moment.")
+                    )
+                }
+                body.optString(
+                    "message",
+                    "Aucun e-mail automatique n’est envoyé depuis ce serveur. Contactez votre administrateur pour réinitialiser votre mot de passe."
+                )
+            }
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException(describeNetworkError(e))
+        }
+    }
+
     suspend fun changePassword(currentPassword: String, newPassword: String) {
         val payload = JSONObject()
             .put("currentPassword", currentPassword)
@@ -313,9 +387,11 @@ class ApiClient(private val sessionStore: SessionStore) {
         sendJson("POST", "/api/auth/change-password", payload)
     }
 
-    suspend fun login(email: String, password: String, deviceName: String): AuthResult = withContext(Dispatchers.IO) {
+    suspend fun login(identifier: String, password: String, deviceName: String): AuthResult = withContext(Dispatchers.IO) {
+        val trimmed = identifier.trim()
         val payload = JSONObject()
-            .put("email", email.trim())
+            .put("identifier", trimmed)
+            .put("email", trimmed)
             .put("password", password)
             .put("deviceName", deviceName)
             .put("platform", "ANDROID_COMPANION")
@@ -330,7 +406,7 @@ class ApiClient(private val sessionStore: SessionStore) {
                 val raw = res.body?.string().orEmpty()
                 val body = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
                 if (!res.isSuccessful) {
-                    throw IllegalStateException(body.optString("error", "E-mail ou mot de passe incorrect."))
+                    throw IllegalStateException(body.optString("error", "Identifiant ou mot de passe incorrect."))
                 }
                 val user = body.getJSONObject("user")
                 val result = AuthResult(

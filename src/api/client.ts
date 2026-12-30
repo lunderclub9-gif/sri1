@@ -39,6 +39,7 @@ function isAuthEntryRoute(path: string): boolean {
   return (
     path.startsWith('/api/auth/login') ||
     path.startsWith('/api/auth/setup') ||
+    path.startsWith('/api/auth/request-account') ||
     path.startsWith('/api/auth/recover') ||
     path.startsWith('/api/auth/status')
   );

@@ -10,8 +10,10 @@ import {
   hashPassword,
   isSetupCompleted,
   mapUserRow,
+  normalizeUsername,
   requireAuth,
   setSessionCookie,
+  USERNAME_REGEX,
   validateCookieCsrf,
   verifyPassword,
 } from '../auth';
@@ -52,8 +54,9 @@ authRouter.post('/setup', authStrictLimiter, (req, res) => {
     return;
   }
   const schema = z.object({
-    fullName: z.string().trim().min(2).max(100),
-    email: z.string().email().max(254),
+    fullName: z.string().trim().min(2, 'Le nom complet doit contenir au moins 2 caractères.').max(100),
+    username: z.string().trim().max(40).optional(),
+    email: z.string().trim().email('Adresse e-mail invalide.').max(254),
     password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(128),
     deviceName: z.string().max(80).optional(),
     platform: z.enum(['WINDOWS_ERP', 'ANDROID_COMPANION', 'WEB']).optional(),
@@ -62,6 +65,14 @@ authRouter.post('/setup', authStrictLimiter, (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides.' });
+    return;
+  }
+
+  const normalizedUsername = normalizeUsername(parsed.data.username);
+  if (normalizedUsername && !USERNAME_REGEX.test(normalizedUsername)) {
+    res.status(400).json({
+      error: "Le nom d'utilisateur doit contenir entre 3 et 40 caractères (lettres, chiffres, point, tiret ou souligné).",
+    });
     return;
   }
 
@@ -90,9 +101,9 @@ authRouter.post('/setup', authStrictLimiter, (req, res) => {
     }
     const nowIso = new Date().toISOString();
     db.prepare(
-      `INSERT INTO users (id, email, full_name, role, title, phone, avatar_initials, password_salt, password_hash, is_active, created_at)
-       VALUES (?, ?, ?, 'OWNER', 'Propriétaire', '', ?, ?, ?, 1, ?)`
-    ).run(ownerId, email, fullName, initials, salt, hash, nowIso);
+      `INSERT INTO users (id, email, username, full_name, role, title, phone, avatar_initials, password_salt, password_hash, is_active, created_at)
+       VALUES (?, ?, ?, ?, 'OWNER', 'Propriétaire', '', ?, ?, ?, 1, ?)`
+    ).run(ownerId, email, normalizedUsername || null, fullName, initials, salt, hash, nowIso);
     db.prepare(
       `INSERT OR IGNORE INTO company_memberships (user_id, company_id, role, created_at)
        VALUES (?, 'default', 'OWNER', ?)`
@@ -135,8 +146,9 @@ authRouter.post('/setup', authStrictLimiter, (req, res) => {
 
 authRouter.post('/login', authStrictLimiter, (req, res) => {
   const schema = z.object({
-    email: z.string().email('Adresse e-mail invalide.'),
-    password: z.string().min(1, 'Mot de passe requis.'),
+    identifier: z.string().trim().max(254).optional(),
+    email: z.string().trim().max(254).optional(),
+    password: z.string().min(1, 'Mot de passe requis.').max(128),
     deviceName: z.string().max(80).optional(),
     platform: z.enum(['WINDOWS_ERP', 'ANDROID_COMPANION', 'WEB']).optional(),
   });
@@ -146,12 +158,22 @@ authRouter.post('/login', authStrictLimiter, (req, res) => {
     return;
   }
 
-  const email = parsed.data.email.trim().toLowerCase();
+  const rawIdentifier = (parsed.data.identifier || parsed.data.email || '').trim().toLowerCase();
+  if (!rawIdentifier) {
+    res.status(400).json({ error: "Veuillez saisir votre adresse e-mail ou votre nom d'utilisateur." });
+    return;
+  }
   const db = getDb();
-  const row = db.prepare('SELECT * FROM users WHERE LOWER(email) = ?').get(email) as Record<string, unknown> | undefined;
+  const row = db
+    .prepare(
+      `SELECT * FROM users
+       WHERE LOWER(email) = ?
+          OR (username IS NOT NULL AND username != '' AND LOWER(username) = ?)`
+    )
+    .get(rawIdentifier, rawIdentifier) as Record<string, unknown> | undefined;
 
   // Constant-style generic error to prevent account enumeration (Spec 6.3)
-  const genericErr = 'E-mail ou mot de passe incorrect.';
+  const genericErr = 'Identifiant ou mot de passe incorrect.';
   if (!row || Number(row.is_active) !== 1) {
     // Equalize password-hash timing when the account does not exist or is inactive.
     verifyPassword(parsed.data.password, '00000000000000000000000000000000', '0'.repeat(128));
@@ -168,7 +190,7 @@ authRouter.post('/login', authStrictLimiter, (req, res) => {
   }
 
   if (!valid) {
-    logAudit('Anonyme', 'PUBLIC', 'LOGIN_FAILED', 'auth', email, `Échec de connexion pour ${email}.`);
+    logAudit('Anonyme', 'PUBLIC', 'LOGIN_FAILED', 'auth', rawIdentifier, 'Échec de connexion (identifiants invalides).');
     res.status(401).json({ error: genericErr });
     return;
   }
@@ -189,7 +211,7 @@ authRouter.post('/login', authStrictLimiter, (req, res) => {
     if (String(row.role) === 'OWNER') {
       initialCompanyId = 'default';
     } else {
-      logAudit('Anonyme', 'PUBLIC', 'LOGIN_FAILED', 'auth', email, `Échec de connexion pour ${email} : aucune société active.`);
+      logAudit('Anonyme', 'PUBLIC', 'LOGIN_FAILED', 'auth', rawIdentifier, 'Échec de connexion : aucune société active.');
       res.status(403).json({ error: 'Aucune société active n’est associée à ce compte.' });
       return;
     }
@@ -267,21 +289,29 @@ authRouter.post('/change-password', requireAuth, (req, res) => {
 });
 
 const accountRequestLimiter = createRateLimiter({
-  windowMs: 60 * 60 * 1000,
-  maxRequests: 5,
-  message: 'Trop de demandes de compte. Veuillez réessayer plus tard.',
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  message: 'Trop de demandes de compte. Veuillez réessayer dans quelques minutes.',
 });
 
 // Public employee registration is a request only. No user is created before admin approval.
 authRouter.post('/request-account', accountRequestLimiter, (req, res) => {
   const schema = z.object({
-    fullName: z.string().trim().min(2).max(100),
-    email: z.string().trim().email().max(254),
-    password: z.string().min(8).max(128),
+    fullName: z.string().trim().min(2, 'Le nom complet doit contenir au moins 2 caractères.').max(100),
+    username: z.string().trim().max(40).optional(),
+    email: z.string().trim().email('Adresse e-mail invalide.').max(254),
+    password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(128),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Données invalides.' });
+    return;
+  }
+  const normalizedUsername = normalizeUsername(parsed.data.username);
+  if (normalizedUsername && !USERNAME_REGEX.test(normalizedUsername)) {
+    res.status(400).json({
+      error: "Le nom d'utilisateur doit contenir entre 3 et 40 caractères (lettres, chiffres, point, tiret ou souligné).",
+    });
     return;
   }
   if (!isSetupCompleted()) {
@@ -295,23 +325,50 @@ authRouter.post('/request-account', accountRequestLimiter, (req, res) => {
   const { salt, hash } = hashPassword(parsed.data.password);
   const now = new Date().toISOString();
   const id = `areq-${crypto.randomUUID()}`;
-  const genericMessage = 'Si votre demande peut être enregistrée, elle sera transmise à l’administrateur pour validation.';
+  const successMessage =
+    'Demande enregistrée avec succès. Votre compte sera activé dès sa validation par l’administrateur de votre entreprise.';
   try {
     db.exec('BEGIN IMMEDIATE;');
     const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(email);
     const existingPending = db.prepare(
-      "SELECT id FROM account_requests WHERE company_id = 'default' AND email = ? AND status = 'PENDING'"
+      "SELECT id FROM account_requests WHERE company_id = 'default' AND LOWER(email) = ? AND status = 'PENDING'"
     ).get(email);
-    if (!existingUser && !existingPending) {
-      db.prepare(
-        `INSERT INTO account_requests
-         (id, company_id, full_name, email, password_salt, password_hash, status, created_at)
-         VALUES (?, 'default', ?, ?, ?, ?, 'PENDING', ?)`
-      ).run(id, fullName, email, salt, hash, now);
-      logAudit('Anonyme', 'PUBLIC', 'ACCOUNT_REQUESTED', 'account_request', id, 'Nouvelle demande de création de compte reçue.', { companyId: 'default' });
+    if (existingUser || existingPending) {
+      db.exec('ROLLBACK;');
+      res.status(409).json({
+        error: existingUser
+          ? 'Un compte existe déjà avec cette adresse e-mail. Utilisez « Se connecter ».'
+          : 'Une demande de compte est déjà en attente de validation pour cette adresse e-mail.',
+      });
+      return;
     }
+    if (normalizedUsername) {
+      const existingUsername = db
+        .prepare("SELECT id FROM users WHERE username IS NOT NULL AND username != '' AND LOWER(username) = ?")
+        .get(normalizedUsername);
+      const pendingUsername = db
+        .prepare(
+          "SELECT id FROM account_requests WHERE company_id = 'default' AND username IS NOT NULL AND username != '' AND LOWER(username) = ? AND status = 'PENDING'"
+        )
+        .get(normalizedUsername);
+      if (existingUsername || pendingUsername) {
+        db.exec('ROLLBACK;');
+        res.status(409).json({
+          error: existingUsername
+            ? "Ce nom d'utilisateur est déjà utilisé. Choisissez-en un autre."
+            : "Une demande est déjà en attente avec ce nom d'utilisateur.",
+        });
+        return;
+      }
+    }
+    db.prepare(
+      `INSERT INTO account_requests
+       (id, company_id, full_name, username, email, password_salt, password_hash, status, created_at)
+       VALUES (?, 'default', ?, ?, ?, ?, ?, 'PENDING', ?)`
+    ).run(id, fullName, normalizedUsername || null, email, salt, hash, now);
+    logAudit('Anonyme', 'PUBLIC', 'ACCOUNT_REQUESTED', 'account_request', id, 'Nouvelle demande de création de compte reçue.', { companyId: 'default' });
     db.exec('COMMIT;');
-    res.status(202).json({ message: genericMessage });
+    res.status(202).json({ message: successMessage });
   } catch (err) {
     try { db.exec('ROLLBACK;'); } catch { /* transaction may already be closed */ }
     console.error('[REVÊTEMENT] Account request failed:', err instanceof Error ? err.message : err);
@@ -321,15 +378,19 @@ authRouter.post('/request-account', accountRequestLimiter, (req, res) => {
 
 authRouter.post('/recover', recoverLimiter, (req, res) => {
   // Never reveal whether an account exists and never falsely claim an email was sent.
-  const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
-  if (!email) {
-    res.status(400).json({ error: 'Veuillez renseigner une adresse e-mail.' });
+  const identifier = typeof req.body?.identifier === 'string'
+    ? req.body.identifier.trim()
+    : typeof req.body?.email === 'string'
+    ? req.body.email.trim()
+    : '';
+  if (!identifier) {
+    res.status(400).json({ error: "Veuillez renseigner votre adresse e-mail ou votre nom d'utilisateur." });
     return;
   }
   logAudit('Anonyme', 'PUBLIC', 'RECOVERY_REQUEST', 'auth', 'recover', 'Consultation de la procédure de récupération de mot de passe.');
   res.json({
     message:
-      'Aucun e-mail automatique n’est envoyé. Contactez directement l’administrateur de votre entreprise afin qu’il réinitialise votre mot de passe depuis l’espace Administration.',
+      'Aucun e-mail automatique n’est envoyé depuis ce serveur. Contactez directement l’administrateur de votre entreprise afin qu’il réinitialise votre mot de passe depuis l’espace Administration → Utilisateurs.',
   });
 });
 

@@ -350,44 +350,23 @@ fun RevetementCompanionApp(
                     onRetry = { scope.launch { runStartupCheck() } },
                     onConfigureServer = { showServerDialog = true }
                 )
-                !loggedIn && setupRequired -> OwnerSetupScreen(
+                !loggedIn -> AuthFlowScreen(
+                    setupRequired = setupRequired,
                     statusMsg = statusMsg,
                     statusIsError = statusIsError,
                     submitting = authSubmitting,
-                    onSetup = { fullName, email, password ->
-                        if (authSubmitting) return@OwnerSetupScreen
+                    onClearStatus = {
+                        statusMsg = ""
+                        statusIsError = false
+                    },
+                    onLogin = { identifier, password ->
+                        if (authSubmitting) return@AuthFlowScreen
                         scope.launch {
                             authSubmitting = true
-                            statusMsg = "Création du compte Propriétaire…"
+                            statusMsg = "Connexion en cours…"
                             statusIsError = false
                             runCatching {
-                                api.setupOwner(fullName, email, password, Build.MODEL ?: "Android")
-                            }.onSuccess {
-                                setupRequired = false
-                                loggedIn = true
-                                statusMsg = ""
-                                statusIsError = false
-                                offlineBanner = ""
-                            }.onFailure {
-                                statusMsg = it.message ?: "Impossible de créer le compte Propriétaire."
-                                statusIsError = true
-                            }
-                            authSubmitting = false
-                        }
-                    }
-                )
-                !loggedIn -> LoginScreen(
-                    statusMsg = statusMsg,
-                    statusIsError = statusIsError,
-                    submitting = authSubmitting,
-                    onLogin = { email, password ->
-                        if (authSubmitting) return@LoginScreen
-                        scope.launch {
-                            authSubmitting = true
-                            statusMsg = "Connexion…"
-                            statusIsError = false
-                            runCatching {
-                                api.login(email, password, Build.MODEL ?: "Android")
+                                api.login(identifier, password, Build.MODEL ?: "Android")
                             }.onSuccess {
                                 loggedIn = true
                                 setupRequired = false
@@ -396,6 +375,58 @@ fun RevetementCompanionApp(
                                 offlineBanner = ""
                             }.onFailure {
                                 statusMsg = it.message ?: "Échec de connexion."
+                                statusIsError = true
+                            }
+                            authSubmitting = false
+                        }
+                    },
+                    onRegister = { fullName, username, email, password, onRegistered ->
+                        if (authSubmitting) return@AuthFlowScreen
+                        scope.launch {
+                            authSubmitting = true
+                            statusMsg = if (setupRequired) "Création du compte Propriétaire…" else "Envoi de votre demande…"
+                            statusIsError = false
+                            if (setupRequired) {
+                                runCatching {
+                                    api.setupOwner(fullName, email, password, Build.MODEL ?: "Android", username)
+                                }.onSuccess {
+                                    setupRequired = false
+                                    loggedIn = true
+                                    statusMsg = ""
+                                    statusIsError = false
+                                    offlineBanner = ""
+                                }.onFailure {
+                                    statusMsg = it.message ?: "Impossible de créer le compte."
+                                    statusIsError = true
+                                }
+                            } else {
+                                runCatching {
+                                    api.requestAccount(fullName, username, email, password)
+                                }.onSuccess { message ->
+                                    statusMsg = message
+                                    statusIsError = false
+                                    onRegistered(username.ifBlank { email })
+                                }.onFailure {
+                                    statusMsg = it.message ?: "Impossible de créer le compte."
+                                    statusIsError = true
+                                }
+                            }
+                            authSubmitting = false
+                        }
+                    },
+                    onRecover = { identifier ->
+                        if (authSubmitting) return@AuthFlowScreen
+                        scope.launch {
+                            authSubmitting = true
+                            statusMsg = "Traitement en cours…"
+                            statusIsError = false
+                            runCatching {
+                                api.requestPasswordRecovery(identifier)
+                            }.onSuccess { message ->
+                                statusMsg = message
+                                statusIsError = false
+                            }.onFailure {
+                                statusMsg = it.message ?: "Impossible de traiter la demande."
                                 statusIsError = true
                             }
                             authSubmitting = false
@@ -678,202 +709,49 @@ private fun ServerSetupDialog(
     )
 }
 
+private enum class AuthFlowMode {
+    WELCOME,
+    LOGIN,
+    REGISTER,
+    RECOVER
+}
+
+private val ANDROID_USERNAME_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{2,39}$")
+
 @Composable
-private fun OwnerSetupScreen(
+private fun AuthFlowScreen(
+    setupRequired: Boolean,
     statusMsg: String,
     statusIsError: Boolean,
     submitting: Boolean,
-    onSetup: (String, String, String) -> Unit
+    onClearStatus: () -> Unit,
+    onLogin: (String, String) -> Unit,
+    onRegister: (String, String, String, String, (String) -> Unit) -> Unit,
+    onRecover: (String) -> Unit
 ) {
+    var mode by remember { mutableStateOf(AuthFlowMode.WELCOME) }
     var fullName by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
+    var identifier by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var confirmPasswordVisible by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf("") }
-
+    var registrationComplete by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
-    AmbientBackdrop(modifier = Modifier.imePadding()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            BrandPillBadge("Initialisation entreprise")
-            Spacer(Modifier.height(18.dp))
-            Box(
-                modifier = Modifier
-                    .size(74.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF3A162C), Color(0xFF1A1120))))
-                    .border(
-                        1.dp,
-                        Brush.linearGradient(listOf(RvtAccentText.copy(alpha = 0.55f), RvtBorder)),
-                        RoundedCornerShape(22.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_brand_mark),
-                    contentDescription = "Logo REVÊTEMENT",
-                    modifier = Modifier.size(44.dp)
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "REVÊTEMENT",
-                color = RvtTextPrimary,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.8.sp
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(id = R.string.brand_tagline),
-                color = RvtAccentText,
-                fontSize = 10.5.sp,
-                letterSpacing = 1.2.sp
-            )
-            Spacer(Modifier.height(22.dp))
-
-            GlassCard(elevated = true, accentBorder = true, shapeRadius = 24.dp) {
-                Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "Compte Propriétaire",
-                        color = RvtTextPrimary,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "Créez l’accès direction pour activer votre ERP. Les comptes collaborateurs seront gérés ensuite depuis l’administration.",
-                        color = RvtTextSecondary,
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp
-                    )
-                    OutlinedTextField(
-                        value = fullName,
-                        onValueChange = {
-                            fullName = it
-                            localError = ""
-                        },
-                        label = { Text("Nom complet") },
-                        singleLine = true,
-                        enabled = !submitting,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = rvtInputColors()
-                    )
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = {
-                            email = it
-                            localError = ""
-                        },
-                        label = { Text("Adresse e-mail professionnelle") },
-                        singleLine = true,
-                        enabled = !submitting,
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = rvtInputColors()
-                    )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            localError = ""
-                        },
-                        label = { Text("Mot de passe (min. 8 caractères)") },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        enabled = !submitting,
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    painter = painterResource(
-                                        id = if (passwordVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
-                                    ),
-                                    contentDescription = if (passwordVisible) "Masquer" else "Afficher",
-                                    tint = RvtTextSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = rvtInputColors()
-                    )
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = {
-                            confirmPassword = it
-                            localError = ""
-                        },
-                        label = { Text("Confirmer le mot de passe") },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        enabled = !submitting,
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = rvtInputColors()
-                    )
-                    val shownMessage = localError.ifBlank { statusMsg }
-                    val shownError = localError.isNotBlank() || statusIsError
-                    if (shownMessage.isNotBlank()) {
-                        Text(
-                            shownMessage,
-                            color = if (shownError) RvtDanger else RvtTextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    GradientPrimaryButton(
-                        text = if (submitting) "Activation en cours…" else "Activer le compte Propriétaire",
-                        leadingIcon = R.drawable.ic_shield,
-                        enabled = !submitting && fullName.isNotBlank() && email.isNotBlank() && password.isNotBlank() && confirmPassword.isNotBlank(),
-                        onClick = {
-                            when {
-                                fullName.trim().length < 2 -> localError = "Veuillez saisir votre nom complet."
-                                !email.trim().contains("@") -> localError = "Veuillez saisir une adresse e-mail valide."
-                                password.length < 8 -> localError = "Le mot de passe doit contenir au moins 8 caractères."
-                                password != confirmPassword -> localError = "Les mots de passe ne correspondent pas."
-                                else -> onSetup(fullName.trim(), email.trim(), password)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            Text(
-                "Accès par rôle · Sessions chiffrées · Données centralisées",
-                color = RvtTextSecondary.copy(alpha = 0.72f),
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center
-            )
-        }
+    fun switchMode(next: AuthFlowMode, keepStatus: Boolean = false) {
+        mode = next
+        localError = ""
+        registrationComplete = false
+        password = ""
+        confirmPassword = ""
+        passwordVisible = false
+        confirmPasswordVisible = false
+        if (!keepStatus) onClearStatus()
     }
-}
-
-@Composable
-private fun LoginScreen(
-    statusMsg: String,
-    statusIsError: Boolean,
-    submitting: Boolean,
-    onLogin: (String, String) -> Unit
-) {
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    val scrollState = rememberScrollState()
 
     AmbientBackdrop(modifier = Modifier.imePadding()) {
         Column(
@@ -926,83 +804,401 @@ private fun LoginScreen(
 
             GlassCard(elevated = true, accentBorder = true, shapeRadius = 24.dp) {
                 Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "Connexion",
+                            text = when (mode) {
+                                AuthFlowMode.WELCOME -> "Bienvenue sur REVÊTEMENT"
+                                AuthFlowMode.LOGIN -> "Se connecter"
+                                AuthFlowMode.REGISTER -> "Créer un compte"
+                                AuthFlowMode.RECOVER -> "Mot de passe oublié ?"
+                            },
                             color = RvtTextPrimary,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Accédez à vos chantiers, tâches, stocks et documents en temps réel.",
+                            text = when (mode) {
+                                AuthFlowMode.WELCOME -> "Connectez-vous à votre espace existant ou créez un nouveau compte pour démarrer."
+                                AuthFlowMode.LOGIN -> "Accédez à votre espace avec votre adresse e-mail ou votre nom d'utilisateur."
+                                AuthFlowMode.REGISTER -> if (setupRequired) {
+                                    "Initialisez l’espace entreprise en créant le premier compte Propriétaire."
+                                } else {
+                                    "Créez votre profil. Votre accès sera activé dès validation par l’administrateur."
+                                }
+                                AuthFlowMode.RECOVER -> "Indiquez votre identifiant pour consulter la procédure de réinitialisation sécurisée."
+                            },
                             color = RvtTextSecondary,
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp
                         )
                     }
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Adresse e-mail professionnelle") },
-                        singleLine = true,
-                        enabled = !submitting,
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = rvtInputColors()
-                    )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("Mot de passe") },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        enabled = !submitting,
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    painter = painterResource(
-                                        id = if (passwordVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
-                                    ),
-                                    contentDescription = if (passwordVisible) "Masquer" else "Afficher",
-                                    tint = RvtTextSecondary,
-                                    modifier = Modifier.size(20.dp)
+
+                    val shownMessage = localError.ifBlank { statusMsg }
+                    val shownIsError = localError.isNotBlank() || statusIsError
+
+                    when (mode) {
+                        AuthFlowMode.WELCOME -> {
+                            if (shownMessage.isNotBlank()) {
+                                Surface(
+                                    color = if (shownIsError) Color(0xFF2B111A) else RvtAccentSoft,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (shownIsError) RvtDanger.copy(alpha = 0.45f) else RvtAccent.copy(alpha = 0.35f)
+                                    )
+                                ) {
+                                    Text(
+                                        shownMessage,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        color = if (shownIsError) RvtDanger else RvtTextPrimary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            GradientPrimaryButton(
+                                text = "Se connecter",
+                                leadingIcon = R.drawable.ic_shield,
+                                onClick = { switchMode(AuthFlowMode.LOGIN) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedButton(
+                                onClick = { switchMode(AuthFlowMode.REGISTER) },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, RvtAccentText.copy(alpha = 0.45f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color(0xFF1A1221),
+                                    contentColor = RvtTextPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                            ) {
+                                Text(
+                                    "Créer un compte",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = rvtInputColors()
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    GradientPrimaryButton(
-                        text = if (submitting) "Connexion en cours…" else "Se connecter à l’ERP",
-                        leadingIcon = R.drawable.ic_shield,
-                        enabled = !submitting && email.isNotBlank() && password.isNotBlank(),
-                        onClick = { onLogin(email, password) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (statusMsg.isNotBlank()) {
-                        Surface(
-                            color = if (statusIsError) Color(0xFF2B111A) else RvtAccentSoft,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (statusIsError) RvtDanger.copy(alpha = 0.45f) else RvtAccent.copy(alpha = 0.35f))
-                        ) {
                             Text(
-                                statusMsg,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                color = if (statusIsError) RvtDanger else RvtTextPrimary,
-                                fontSize = 12.sp
+                                "Compte unifié compatible Android, Windows et Web.",
+                                color = RvtTextSecondary.copy(alpha = 0.72f),
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
+
+                        AuthFlowMode.LOGIN -> {
+                            OutlinedTextField(
+                                value = identifier,
+                                onValueChange = {
+                                    identifier = it
+                                    localError = ""
+                                },
+                                label = { Text("Adresse e-mail / Nom d'utilisateur") },
+                                singleLine = true,
+                                enabled = !submitting,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = rvtInputColors()
+                            )
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = {
+                                    password = it
+                                    localError = ""
+                                },
+                                label = { Text("Mot de passe") },
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                enabled = !submitting,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            painter = painterResource(
+                                                id = if (passwordVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+                                            ),
+                                            contentDescription = if (passwordVisible) "Masquer" else "Afficher",
+                                            tint = RvtTextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = rvtInputColors()
+                            )
+                            if (shownMessage.isNotBlank()) {
+                                Surface(
+                                    color = if (shownIsError) Color(0xFF2B111A) else RvtAccentSoft,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (shownIsError) RvtDanger.copy(alpha = 0.45f) else RvtSuccess.copy(alpha = 0.4f)
+                                    )
+                                ) {
+                                    Text(
+                                        shownMessage,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        color = if (shownIsError) RvtDanger else RvtSuccess,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            GradientPrimaryButton(
+                                text = if (submitting) "Connexion en cours…" else "Se connecter",
+                                leadingIcon = R.drawable.ic_shield,
+                                enabled = !submitting,
+                                onClick = {
+                                    when {
+                                        identifier.isBlank() -> localError = "Veuillez saisir votre adresse e-mail ou votre nom d'utilisateur."
+                                        password.isBlank() -> localError = "Veuillez saisir votre mot de passe."
+                                        else -> onLogin(identifier.trim(), password)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = { switchMode(AuthFlowMode.WELCOME) }) {
+                                    Text("Accueil", color = RvtTextSecondary, fontSize = 12.sp)
+                                }
+                                TextButton(onClick = { switchMode(AuthFlowMode.RECOVER) }) {
+                                    Text("Mot de passe oublié ?", color = RvtAccentText, fontSize = 12.sp)
+                                }
+                            }
+                            TextButton(
+                                onClick = { switchMode(AuthFlowMode.REGISTER) },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text("Créer un compte", color = RvtAccentText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        AuthFlowMode.REGISTER -> {
+                            OutlinedTextField(
+                                value = fullName,
+                                onValueChange = {
+                                    fullName = it
+                                    localError = ""
+                                },
+                                label = { Text("Nom complet") },
+                                singleLine = true,
+                                enabled = !submitting && !registrationComplete,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = rvtInputColors()
+                            )
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = {
+                                    username = it
+                                    localError = ""
+                                },
+                                label = { Text("Nom d'utilisateur") },
+                                singleLine = true,
+                                enabled = !submitting && !registrationComplete,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = rvtInputColors()
+                            )
+                            OutlinedTextField(
+                                value = email,
+                                onValueChange = {
+                                    email = it
+                                    localError = ""
+                                },
+                                label = { Text("Adresse e-mail") },
+                                singleLine = true,
+                                enabled = !submitting && !registrationComplete,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = rvtInputColors()
+                            )
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = {
+                                    password = it
+                                    localError = ""
+                                },
+                                label = { Text("Mot de passe") },
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                enabled = !submitting && !registrationComplete,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            painter = painterResource(
+                                                id = if (passwordVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+                                            ),
+                                            contentDescription = if (passwordVisible) "Masquer" else "Afficher",
+                                            tint = RvtTextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = rvtInputColors()
+                            )
+                            OutlinedTextField(
+                                value = confirmPassword,
+                                onValueChange = {
+                                    confirmPassword = it
+                                    localError = ""
+                                },
+                                label = { Text("Confirmer le mot de passe") },
+                                visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                enabled = !submitting && !registrationComplete,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(onClick = { confirmPasswordVisible = !confirmPasswordVisible }) {
+                                        Icon(
+                                            painter = painterResource(
+                                                id = if (confirmPasswordVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+                                            ),
+                                            contentDescription = if (confirmPasswordVisible) "Masquer" else "Afficher",
+                                            tint = RvtTextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = rvtInputColors()
+                            )
+                            if (shownMessage.isNotBlank()) {
+                                Surface(
+                                    color = if (shownIsError) Color(0xFF2B111A) else Color(0xFF102A20),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (shownIsError) RvtDanger.copy(alpha = 0.45f) else RvtSuccess.copy(alpha = 0.45f)
+                                    )
+                                ) {
+                                    Text(
+                                        shownMessage,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        color = if (shownIsError) RvtDanger else RvtSuccess,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            if (registrationComplete) {
+                                GradientPrimaryButton(
+                                    text = "Se connecter",
+                                    leadingIcon = R.drawable.ic_shield,
+                                    onClick = { switchMode(AuthFlowMode.LOGIN, keepStatus = true) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                GradientPrimaryButton(
+                                    text = if (submitting) "Création en cours…" else "Créer un compte",
+                                    leadingIcon = R.drawable.ic_shield,
+                                    enabled = !submitting,
+                                    onClick = {
+                                        val cleanName = fullName.trim()
+                                        val cleanUser = username.trim().lowercase()
+                                        val cleanEmail = email.trim().lowercase()
+                                        when {
+                                            cleanName.length < 2 -> localError = "Veuillez saisir votre nom complet (min. 2 caractères)."
+                                            !ANDROID_USERNAME_REGEX.matches(cleanUser) -> localError = "Le nom d'utilisateur doit contenir entre 3 et 40 caractères (lettres, chiffres, point, tiret ou souligné)."
+                                            !cleanEmail.contains("@") || !cleanEmail.contains(".") -> localError = "Veuillez saisir une adresse e-mail valide."
+                                            password.length < 8 -> localError = "Le mot de passe doit contenir au moins 8 caractères."
+                                            password != confirmPassword -> localError = "Les deux mots de passe ne correspondent pas."
+                                            else -> onRegister(cleanName, cleanUser, cleanEmail, password) { savedId ->
+                                                identifier = savedId
+                                                registrationComplete = true
+                                                password = ""
+                                                confirmPassword = ""
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = { switchMode(AuthFlowMode.WELCOME) }) {
+                                    Text("Accueil", color = RvtTextSecondary, fontSize = 12.sp)
+                                }
+                                TextButton(onClick = { switchMode(AuthFlowMode.LOGIN) }) {
+                                    Text("Se connecter", color = RvtAccentText, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        AuthFlowMode.RECOVER -> {
+                            OutlinedTextField(
+                                value = identifier,
+                                onValueChange = {
+                                    identifier = it
+                                    localError = ""
+                                },
+                                label = { Text("Adresse e-mail / Nom d'utilisateur") },
+                                singleLine = true,
+                                enabled = !submitting,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = rvtInputColors()
+                            )
+                            if (shownMessage.isNotBlank()) {
+                                Surface(
+                                    color = if (shownIsError) Color(0xFF2B111A) else Color(0xFF102A20),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (shownIsError) RvtDanger.copy(alpha = 0.45f) else RvtSuccess.copy(alpha = 0.45f)
+                                    )
+                                ) {
+                                    Text(
+                                        shownMessage,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        color = if (shownIsError) RvtDanger else RvtSuccess,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            GradientPrimaryButton(
+                                text = if (submitting) "Traitement…" else "Obtenir la procédure",
+                                leadingIcon = R.drawable.ic_shield,
+                                enabled = !submitting,
+                                onClick = {
+                                    if (identifier.isBlank()) {
+                                        localError = "Veuillez saisir votre adresse e-mail ou votre nom d'utilisateur."
+                                    } else {
+                                        onRecover(identifier.trim())
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = { switchMode(AuthFlowMode.WELCOME) }) {
+                                    Text("Accueil", color = RvtTextSecondary, fontSize = 12.sp)
+                                }
+                                TextButton(onClick = { switchMode(AuthFlowMode.LOGIN) }) {
+                                    Text("Se connecter", color = RvtAccentText, fontSize = 12.sp)
+                                }
+                            }
+                        }
                     }
-                    Text(
-                        "Les accès sont attribués par la direction. En cas d’oubli du mot de passe, contactez votre administrateur.",
-                        color = RvtTextSecondary.copy(alpha = 0.8f),
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
-                    )
                 }
             }
             Spacer(Modifier.height(20.dp))

@@ -1368,13 +1368,14 @@ operationsRouter.post('/finance/expenses', requirePermission('finance', 'create'
   const db = getDb();
   const id = `exp-${crypto.randomUUID().slice(0, 8)}`;
   const year = new Date().getUTCFullYear();
-  let seq = Number((db.prepare('SELECT COUNT(*) AS cnt FROM expenses').get() as { cnt: number }).cnt) + 1;
+  const companyId = getActiveCompanyId(req);
+  const compTag = companyId === 'default' ? '' : `${companyId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()}-`;
+  let seq = Number((db.prepare('SELECT COUNT(*) AS cnt FROM expenses WHERE company_id = ?').get(companyId) as { cnt: number }).cnt) + 1;
   let ref = '';
   do {
-    ref = `DEP-${year}-${String(seq).padStart(3, '0')}`;
+    ref = `DEP-${year}-${compTag}${String(seq).padStart(3, '0')}`;
     seq += 1;
   } while (db.prepare('SELECT 1 FROM expenses WHERE reference = ?').get(ref));
-  const companyId = getActiveCompanyId(req);
   db.prepare(
     `INSERT INTO expenses (id, reference, category, description, project_id, amount_ht_minor, tva_rate_bps, amount_tva_minor, amount_ttc_minor, expense_date, status, company_id, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`
@@ -1896,9 +1897,10 @@ operationsRouter.post('/stock/purchase-orders/:id/receive', requirePermission('s
 
     // Create linked APPROVED supplier expense automatically on receipt
     const year = new Date().getUTCFullYear();
-    let seq = Number((db.prepare('SELECT COUNT(*) AS cnt FROM expenses').get() as { cnt: number }).cnt) + 1;
+    const compTag = companyId === 'default' ? '' : `${companyId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()}-`;
+    let seq = Number((db.prepare('SELECT COUNT(*) AS cnt FROM expenses WHERE company_id = ?').get(companyId) as { cnt: number }).cnt) + 1;
     do {
-      expenseRef = `DEP-${year}-${String(seq).padStart(3, '0')}`;
+      expenseRef = `DEP-${year}-${compTag}${String(seq).padStart(3, '0')}`;
       seq += 1;
     } while (db.prepare('SELECT 1 FROM expenses WHERE reference = ?').get(expenseRef));
 
@@ -2000,10 +2002,11 @@ operationsRouter.post('/stock/products', requirePermission('stock', 'create'), (
   const d = parsed.data;
   let sku = (d.sku || '').toUpperCase().replace(/\s+/g, '-');
   if (!sku) {
-    const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM stock_products').get() as { cnt: number }).cnt);
+    const compTag = companyId === 'default' ? '' : `${companyId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()}-`;
+    const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM stock_products WHERE company_id = ?').get(companyId) as { cnt: number }).cnt);
     let seq = count + 1;
     do {
-      sku = `PRD-${String(seq).padStart(3, '0')}`;
+      sku = `PRD-${compTag}${String(seq).padStart(3, '0')}`;
       seq += 1;
     } while (db.prepare('SELECT 1 FROM stock_products WHERE sku = ?').get(sku));
   } else if (db.prepare('SELECT 1 FROM stock_products WHERE sku = ?').get(sku)) {
@@ -2133,12 +2136,13 @@ operationsRouter.post('/stock/purchase-orders', requirePermission('stock', 'crea
     }
   }
   const calc = computeLineAmounts(parsed.data.quantity, parsed.data.unitCostMinor, parsed.data.tvaRateBps);
-  const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM purchase_orders').get() as { cnt: number }).cnt);
+  const compTag = companyId === 'default' ? '' : `${companyId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()}-`;
+  const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM purchase_orders WHERE company_id = ?').get(companyId) as { cnt: number }).cnt);
   const year = new Date().getUTCFullYear();
   let seq = count + 1;
   let number = '';
   do {
-    number = `BC-${year}-${String(seq).padStart(3, '0')}`;
+    number = `BC-${year}-${compTag}${String(seq).padStart(3, '0')}`;
     seq += 1;
   } while (db.prepare('SELECT 1 FROM purchase_orders WHERE number = ?').get(number));
   const id = `po-${crypto.randomUUID().slice(0, 8)}`;
@@ -2285,16 +2289,16 @@ operationsRouter.post('/hr/employees', requirePermission('hr', 'create'), (req, 
     }
   }
   const id = `emp-${crypto.randomUUID().slice(0, 8)}`;
-  const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM employees').get() as { cnt: number }).cnt);
+  const companyId = getActiveCompanyId(req);
+  const compTag = companyId === 'default' ? '' : `${companyId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()}-`;
+  const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM employees WHERE company_id = ?').get(companyId) as { cnt: number }).cnt);
   let seq = count + 1;
   let code = '';
   do {
-    code = `EMP-${String(seq).padStart(3, '0')}`;
+    code = `EMP-${compTag}${String(seq).padStart(3, '0')}`;
     seq += 1;
   } while (db.prepare('SELECT 1 FROM employees WHERE employee_code = ?').get(code));
   const now = new Date().toISOString();
-
-  const companyId = getActiveCompanyId(req);
   db.prepare(
     `INSERT INTO employees (id, employee_code, full_name, role_title, department, contract_type, phone, email, hire_date, contract_end_date, status, skills, assigned_project, attendance_rate, base_salary_minor, hourly_rate_minor, company_id, version, updated_at, client_record_id)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, 100, ?, ?, ?, 1, ?, ?)`

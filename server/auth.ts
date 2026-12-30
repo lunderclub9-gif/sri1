@@ -165,10 +165,17 @@ function parseCookieHeader(cookieHeader: string | undefined): Record<string, str
   return out;
 }
 
+export const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,39}$/;
+
+export function normalizeUsername(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
 export function mapUserRow(row: Record<string, unknown>): UserProfile {
   return {
     id: String(row.id),
     email: String(row.email),
+    username: row.username ? String(row.username) : '',
     fullName: String(row.full_name),
     role: String(row.role) as RoleKey,
     title: String(row.title),

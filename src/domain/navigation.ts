@@ -18,6 +18,7 @@ export type AppNavModule =
 
 export type AdminDeepLinkTab =
   | 'company'
+  | 'commercial'
   | 'approvals'
   | 'activities'
   | 'devices'
@@ -286,6 +287,7 @@ const VALID_NAV_MODULES = new Set<AppNavModule>([
 
 const VALID_ADMIN_TABS = new Set<AdminDeepLinkTab>([
   'company',
+  'commercial',
   'approvals',
   'activities',
   'devices',
