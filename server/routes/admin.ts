@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import ExcelJS from 'exceljs';
-import { BACKUP_DIR, DATA_DIR, UPLOAD_DIR, createDatabaseBackup, deleteBackup, getDb, logAudit, restoreFromBackup, verifyBackupIntegrity } from '../db';
+import { BACKUP_DIR, DATA_DIR, UNIQUE_CONSTRAINT_CLASSIFICATION, UPLOAD_DIR, createDatabaseBackup, deleteBackup, getDb, logAudit, restoreFromBackup, testRestoreToTemp, verifyBackupIntegrity } from '../db';
 import { getActiveCompanyId, hashPassword, mapUserRow, normalizeUsername, requireAuth, requirePermission, USERNAME_REGEX } from '../auth';
 import { sanitizeFileName } from '../security';
 import { BUSINESS_GUIDES } from '../businessGuides';
@@ -1019,6 +1019,29 @@ adminRouter.post('/admin/backups/:fileName/verify', requirePermission('admin', '
   }
 });
 
+adminRouter.post('/admin/backups/:fileName/test-restore', requirePermission('admin', 'manage'), (req, res) => {
+  if (!requireOwnerForGlobalBackup(req, res)) return;
+  const companyId = getActiveCompanyId(req);
+  try {
+    const result = testRestoreToTemp(String(req.params.fileName));
+    logAudit(
+      req.auth!.user.fullName,
+      req.auth!.user.role,
+      'BACKUP_RESTORE_TESTED',
+      'backup',
+      result.fileName,
+      result.restorable
+        ? `Test de restauration à blanc réussi (${result.tableCount} tables, ${result.foreignKeyViolations} erreur FK).`
+        : `Test de restauration à blanc en échec (${result.foreignKeyViolations} erreur FK, ${result.missingOrCorruptFiles.length} fichier(s) manquant(s)).`,
+      { companyId, sessionId: req.auth?.sessionId }
+    );
+    res.json(result);
+  } catch (err) {
+    console.error('[REVÊTEMENT] Erreur test de restauration:', err instanceof Error ? err.message : err);
+    res.status(404).json({ error: 'Sauvegarde introuvable ou impossible à tester.' });
+  }
+});
+
 adminRouter.get('/admin/backups/:fileName/download', requirePermission('admin', 'manage'), (req, res) => {
   if (!requireOwnerForGlobalBackup(req, res)) return;
   const companyId = getActiveCompanyId(req);
@@ -1342,6 +1365,7 @@ adminRouter.get('/admin/consistency-check', requirePermission('admin', 'view'), 
       defaultCurrency: p.defaultCurrency,
       status: p.status,
     })),
+    constraintClassification: UNIQUE_CONSTRAINT_CLASSIFICATION,
   });
 });
 

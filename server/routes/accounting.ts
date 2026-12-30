@@ -96,11 +96,11 @@ function isPeriodClosed(db: ReturnType<typeof getDb>, companyId: string, periodC
   return row?.status === 'CLOSED';
 }
 
-function nextEntryNumber(db: ReturnType<typeof getDb>, journalCode: JournalCode, year: number): string {
+function nextEntryNumber(db: ReturnType<typeof getDb>, companyId: string, journalCode: JournalCode, year: number): string {
   const prefix = `${journalCode}-${year}-`;
   const row = db
-    .prepare('SELECT entry_number FROM journal_entries WHERE entry_number LIKE ? ORDER BY entry_number DESC LIMIT 1')
-    .get(`${prefix}%`) as { entry_number: string } | undefined;
+    .prepare('SELECT entry_number FROM journal_entries WHERE company_id = ? AND entry_number LIKE ? ORDER BY entry_number DESC LIMIT 1')
+    .get(companyId, `${prefix}%`) as { entry_number: string } | undefined;
   if (!row) return formatEntryNumber(journalCode, year, 1);
   const lastSeq = Number(String(row.entry_number).slice(prefix.length)) || 0;
   return formatEntryNumber(journalCode, year, lastSeq + 1);
@@ -232,7 +232,7 @@ accountingRouter.post('/accounting/periods/:code/close', requirePermission('fina
   db.prepare(
     `INSERT INTO accounting_periods (code, start_date, end_date, status, company_id, closed_at, closed_by)
      VALUES (?, ?, ?, 'CLOSED', ?, ?, ?)
-     ON CONFLICT(code) DO UPDATE SET status = 'CLOSED', company_id = excluded.company_id, closed_at = excluded.closed_at, closed_by = excluded.closed_by`
+     ON CONFLICT(company_id, code) DO UPDATE SET status = 'CLOSED', closed_at = excluded.closed_at, closed_by = excluded.closed_by`
   ).run(code, startDate, endDate, companyId, now, req.auth!.user.fullName);
 
   logAudit(
@@ -378,7 +378,7 @@ accountingRouter.post('/accounting/entries', requirePermission('finance', 'creat
 
   db.exec('BEGIN IMMEDIATE');
   try {
-    entryNumber = nextEntryNumber(db, parsed.data.journalCode, year);
+    entryNumber = nextEntryNumber(db, companyId, parsed.data.journalCode, year);
     db.prepare(
       `INSERT INTO journal_entries (
          id, entry_number, entry_date, period_code, journal_code, reference, description, status,
@@ -515,7 +515,7 @@ accountingRouter.post('/accounting/entries/:id/reverse', requirePermission('fina
 
   db.exec('BEGIN IMMEDIATE');
   try {
-    revNumber = nextEntryNumber(db, journalCode, year);
+    revNumber = nextEntryNumber(db, companyId, journalCode, year);
     db.prepare(
       `INSERT INTO journal_entries (
          id, entry_number, entry_date, period_code, journal_code, reference, description, status,
@@ -633,4 +633,160 @@ accountingRouter.get('/accounting/financial-statements', requirePermission('fina
   const lines = loadPostedLines(db, companyId, period);
   const trial = computeTrialBalance(accounts, lines);
   res.json(computeFinancialStatements(trial.rows));
+});
+
+// --- Immutability Guards: Posted journal entries can NEVER be edited or deleted directly ---
+function rejectEntryMutation(_req: unknown, res: { status: (code: number) => { json: (body: unknown) => void } }) {
+  res.status(409).json({
+    error: 'Les écritures comptables validées sont immuables. Utilisez une écriture d’extourne pour corriger un mouvement.',
+  });
+}
+
+accountingRouter.put('/accounting/entries/:id', requirePermission('finance', 'edit'), rejectEntryMutation);
+accountingRouter.patch('/accounting/entries/:id', requirePermission('finance', 'edit'), rejectEntryMutation);
+accountingRouter.delete('/accounting/entries/:id', requirePermission('finance', 'delete'), rejectEntryMutation);
+
+// --- Cash Flow Statement (Treasury Class 5 movements, integer centimes) ---
+accountingRouter.get('/accounting/cash-flow', requirePermission('finance', 'view'), (req, res) => {
+  const db = getDb();
+  const companyId = getActiveCompanyId(req);
+  const period = typeof req.query.period === 'string' && PERIOD_REGEX.test(req.query.period) ? req.query.period : undefined;
+  const lines = loadPostedLines(db, companyId, period);
+
+  let openingBalanceMinor = 0;
+  if (period) {
+    const prior = db
+      .prepare(
+        `SELECT COALESCE(SUM(jl.debit_minor - jl.credit_minor), 0) AS bal
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         WHERE je.company_id = ? AND je.status != 'DRAFT' AND je.period_code < ?
+           AND substr(jl.account_code, 1, 1) = '5'`
+      )
+      .get(companyId, period) as { bal: number } | undefined;
+    openingBalanceMinor = Math.trunc(Number(prior?.bal || 0));
+  }
+
+  let totalInflowsMinor = 0;
+  let totalOutflowsMinor = 0;
+  const byAccount = new Map<string, { accountCode: string; accountName: string; inflowsMinor: number; outflowsMinor: number }>();
+
+  for (const l of lines) {
+    if (!l.accountCode.startsWith('5')) continue;
+    totalInflowsMinor += Math.trunc(l.debitMinor);
+    totalOutflowsMinor += Math.trunc(l.creditMinor);
+    const cur = byAccount.get(l.accountCode) || {
+      accountCode: l.accountCode,
+      accountName: l.accountName || `Compte ${l.accountCode}`,
+      inflowsMinor: 0,
+      outflowsMinor: 0,
+    };
+    cur.inflowsMinor += Math.trunc(l.debitMinor);
+    cur.outflowsMinor += Math.trunc(l.creditMinor);
+    byAccount.set(l.accountCode, cur);
+  }
+
+  const netChangeMinor = totalInflowsMinor - totalOutflowsMinor;
+  res.json({
+    period: period || 'ALL',
+    openingBalanceMinor,
+    totalInflowsMinor,
+    totalOutflowsMinor,
+    netChangeMinor,
+    closingBalanceMinor: openingBalanceMinor + netChangeMinor,
+    accounts: Array.from(byAccount.values()).map((a) => ({
+      ...a,
+      netMinor: a.inflowsMinor - a.outflowsMinor,
+    })),
+  });
+});
+
+// --- Accounts Receivable & Payable Aging Summary (strictly integer centimes, company-scoped) ---
+accountingRouter.get('/accounting/ar-ap-summary', requirePermission('finance', 'view'), (req, res) => {
+  const db = getDb();
+  const companyId = getActiveCompanyId(req);
+  const asOf = typeof req.query.asOf === 'string' && DATE_REGEX.test(req.query.asOf)
+    ? req.query.asOf
+    : new Date().toISOString().slice(0, 10);
+  const asOfMs = Date.parse(`${asOf}T00:00:00Z`);
+
+  type BucketKey = 'current' | 'days1to30' | 'days31to60' | 'days61to90' | 'over90';
+  const emptyBuckets = (): Record<BucketKey, number> => ({
+    current: 0,
+    days1to30: 0,
+    days31to60: 0,
+    days61to90: 0,
+    over90: 0,
+  });
+  const assignBucket = (buckets: Record<BucketKey, number>, dueDate: string, amountMinor: number) => {
+    const dueMs = Date.parse(`${dueDate.slice(0, 10)}T00:00:00Z`);
+    const daysPastDue = Number.isNaN(dueMs) ? 0 : Math.floor((asOfMs - dueMs) / 86_400_000);
+    if (daysPastDue <= 0) buckets.current += amountMinor;
+    else if (daysPastDue <= 30) buckets.days1to30 += amountMinor;
+    else if (daysPastDue <= 60) buckets.days31to60 += amountMinor;
+    else if (daysPastDue <= 90) buckets.days61to90 += amountMinor;
+    else buckets.over90 += amountMinor;
+  };
+
+  const openInvoices = db
+    .prepare(
+      `SELECT due_date, total_ttc_minor, paid_minor FROM invoices
+       WHERE company_id = ? AND type = 'INVOICE' AND status != 'CANCELLED' AND paid_minor < total_ttc_minor`
+    )
+    .all(companyId) as Array<{ due_date: string; total_ttc_minor: number; paid_minor: number }>;
+
+  const arBuckets = emptyBuckets();
+  let totalArMinor = 0;
+  for (const inv of openInvoices) {
+    const rem = Math.max(0, Math.trunc(Number(inv.total_ttc_minor)) - Math.trunc(Number(inv.paid_minor)));
+    totalArMinor += rem;
+    assignBucket(arBuckets, String(inv.due_date), rem);
+  }
+
+  const openExpenses = db
+    .prepare(
+      `SELECT expense_date, amount_ttc_minor, COALESCE(paid_minor, 0) AS paid_minor FROM expenses
+       WHERE company_id = ? AND status = 'APPROVED' AND COALESCE(paid_minor, 0) < amount_ttc_minor`
+    )
+    .all(companyId) as Array<{ expense_date: string; amount_ttc_minor: number; paid_minor: number }>;
+
+  const apBuckets = emptyBuckets();
+  let totalApMinor = 0;
+  for (const exp of openExpenses) {
+    const rem = Math.max(0, Math.trunc(Number(exp.amount_ttc_minor)) - Math.trunc(Number(exp.paid_minor)));
+    totalApMinor += rem;
+    assignBucket(apBuckets, String(exp.expense_date), rem);
+  }
+
+  // Reconcile against GL control accounts 411 (Clients) and 401 (Fournisseurs)
+  const gl411 = db
+    .prepare(
+      `SELECT COALESCE(SUM(jl.debit_minor - jl.credit_minor), 0) AS bal
+       FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+       WHERE je.company_id = ? AND je.status != 'DRAFT' AND jl.account_code LIKE '411%'`
+    )
+    .get(companyId) as { bal: number };
+  const gl401 = db
+    .prepare(
+      `SELECT COALESCE(SUM(jl.credit_minor - jl.debit_minor), 0) AS bal
+       FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+       WHERE je.company_id = ? AND je.status != 'DRAFT' AND jl.account_code LIKE '401%'`
+    )
+    .get(companyId) as { bal: number };
+
+  res.json({
+    asOf,
+    receivables: {
+      subledgerTotalMinor: totalArMinor,
+      gl411BalanceMinor: Math.trunc(Number(gl411?.bal || 0)),
+      openCount: openInvoices.length,
+      aging: arBuckets,
+    },
+    payables: {
+      subledgerTotalMinor: totalApMinor,
+      gl401BalanceMinor: Math.trunc(Number(gl401?.bal || 0)),
+      openCount: openExpenses.length,
+      aging: apBuckets,
+    },
+  });
 });

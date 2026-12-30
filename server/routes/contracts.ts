@@ -117,8 +117,8 @@ contractsRouter.post('/contracts', requirePermission('contracts', 'create'), (re
     do {
       ref = `CTR-${year}${companySuffix}-${String(seq).padStart(3, '0')}`;
       seq += 1;
-    } while (db.prepare('SELECT 1 FROM contracts WHERE reference = ?').get(ref));
-  } else if (db.prepare('SELECT 1 FROM contracts WHERE reference = ?').get(ref)) {
+    } while (db.prepare('SELECT 1 FROM contracts WHERE company_id = ? AND reference = ?').get(companyId, ref));
+  } else if (db.prepare('SELECT 1 FROM contracts WHERE company_id = ? AND reference = ?').get(companyId, ref)) {
     res.status(409).json({ error: `La référence « ${ref} » existe déjà.` });
     return;
   }

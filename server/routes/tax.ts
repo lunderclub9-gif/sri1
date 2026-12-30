@@ -302,6 +302,7 @@ taxRouter.patch('/tax/rules/:id', requirePermission('admin', 'manage'), (req, re
     prev.id,
     `Règle fiscale ${prev.ruleKey} mise à jour (statut : ${nextValidation})`,
     {
+      companyId,
       sessionId: req.auth?.sessionId,
       prevValue: { validationStatus: prev.validationStatus, effectiveTo: prev.effectiveTo, isActive: prev.isActive },
       newValue: { validationStatus: nextValidation, effectiveTo: nextEffectiveTo, isActive: nextActive === 1 },

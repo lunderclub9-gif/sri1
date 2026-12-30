@@ -262,7 +262,7 @@ operationsRouter.post('/finance/invoices', requirePermission('finance', 'create'
         ? `${activePrefix}-${year}-${String(seq).padStart(3, '0')}`
         : `${activePrefix}-${companyId.slice(0, 4).toUpperCase()}-${year}-${String(seq).padStart(3, '0')}`;
       seq += 1;
-    } while (db.prepare('SELECT 1 FROM invoices WHERE number = ?').get(number));
+    } while (db.prepare('SELECT 1 FROM invoices WHERE company_id = ? AND number = ?').get(companyId, number));
 
     db.prepare(
       `INSERT INTO invoices (id, type, number, customer_id, project_id, status, issue_date, due_date, currency, total_ht_minor, total_tva_minor, total_ttc_minor, paid_minor, notes, company_id, updated_at)
@@ -375,7 +375,7 @@ operationsRouter.post('/finance/invoices/:id/convert', requirePermission('financ
           ? `${invPrefix}-${year}-${String(seq).padStart(3, '0')}`
           : `${invPrefix}-${companyId.slice(0, 4).toUpperCase()}-${year}-${String(seq).padStart(3, '0')}`;
         seq += 1;
-      } while (db.prepare('SELECT 1 FROM invoices WHERE number = ?').get(invNumber));
+      } while (db.prepare('SELECT 1 FROM invoices WHERE company_id = ? AND number = ?').get(companyId, invNumber));
 
       const noteText = [String(quote.notes || '').trim(), `Converti depuis le devis ${String(quote.number)}`]
         .filter(Boolean)
@@ -428,7 +428,7 @@ operationsRouter.post('/finance/invoices/:id/convert', requirePermission('financ
           ? `CH-${year}-${String(seq).padStart(3, '0')}`
           : `CH-${companyId.slice(0, 4).toUpperCase()}-${year}-${String(seq).padStart(3, '0')}`;
         seq += 1;
-      } while (db.prepare('SELECT 1 FROM projects WHERE reference = ?').get(reference));
+      } while (db.prepare('SELECT 1 FROM projects WHERE company_id = ? AND reference = ?').get(companyId, reference));
 
       const allLines = db
         .prepare('SELECT description, quantity, unit, line_ht_minor FROM invoice_lines WHERE invoice_id = ? ORDER BY rowid ASC')
@@ -1375,7 +1375,7 @@ operationsRouter.post('/finance/expenses', requirePermission('finance', 'create'
   do {
     ref = `DEP-${year}-${compTag}${String(seq).padStart(3, '0')}`;
     seq += 1;
-  } while (db.prepare('SELECT 1 FROM expenses WHERE reference = ?').get(ref));
+  } while (db.prepare('SELECT 1 FROM expenses WHERE company_id = ? AND reference = ?').get(companyId, ref));
   db.prepare(
     `INSERT INTO expenses (id, reference, category, description, project_id, amount_ht_minor, tva_rate_bps, amount_tva_minor, amount_ttc_minor, expense_date, status, company_id, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`
@@ -1902,7 +1902,7 @@ operationsRouter.post('/stock/purchase-orders/:id/receive', requirePermission('s
     do {
       expenseRef = `DEP-${year}-${compTag}${String(seq).padStart(3, '0')}`;
       seq += 1;
-    } while (db.prepare('SELECT 1 FROM expenses WHERE reference = ?').get(expenseRef));
+    } while (db.prepare('SELECT 1 FROM expenses WHERE company_id = ? AND reference = ?').get(companyId, expenseRef));
 
     const totalHt = Math.max(0, Math.trunc(Number(po.total_ht_minor) || 0));
     const totalTva = Math.max(0, Math.trunc(Number(po.total_tva_minor) || 0));
@@ -2008,8 +2008,8 @@ operationsRouter.post('/stock/products', requirePermission('stock', 'create'), (
     do {
       sku = `PRD-${compTag}${String(seq).padStart(3, '0')}`;
       seq += 1;
-    } while (db.prepare('SELECT 1 FROM stock_products WHERE sku = ?').get(sku));
-  } else if (db.prepare('SELECT 1 FROM stock_products WHERE sku = ?').get(sku)) {
+    } while (db.prepare('SELECT 1 FROM stock_products WHERE company_id = ? AND sku = ?').get(companyId, sku));
+  } else if (db.prepare('SELECT 1 FROM stock_products WHERE company_id = ? AND sku = ?').get(companyId, sku)) {
     res.status(409).json({ error: `Le code article « ${sku} » existe déjà.` });
     return;
   }
@@ -2144,7 +2144,7 @@ operationsRouter.post('/stock/purchase-orders', requirePermission('stock', 'crea
   do {
     number = `BC-${year}-${compTag}${String(seq).padStart(3, '0')}`;
     seq += 1;
-  } while (db.prepare('SELECT 1 FROM purchase_orders WHERE number = ?').get(number));
+  } while (db.prepare('SELECT 1 FROM purchase_orders WHERE company_id = ? AND number = ?').get(companyId, number));
   const id = `po-${crypto.randomUUID().slice(0, 8)}`;
   const orderDate = new Date().toISOString().slice(0, 10);
   const itemsSummary = `${parsed.data.quantity} ${product.unit} × ${product.name}`;
@@ -2278,10 +2278,11 @@ operationsRouter.post('/hr/employees', requirePermission('hr', 'create'), (req, 
     ? req.headers['idempotency-key'].trim().slice(0, 128)
     : null;
   const clientRecordId = parsed.data.clientRecordId || idempKey || null;
+  const companyId = getActiveCompanyId(req);
   if (clientRecordId) {
     const existingByClient = db
-      .prepare('SELECT id, employee_code, version FROM employees WHERE client_record_id = ?')
-      .get(clientRecordId) as { id: string; employee_code: string; version: number } | undefined;
+      .prepare('SELECT id, employee_code, version FROM employees WHERE company_id = ? AND client_record_id = ?')
+      .get(companyId, clientRecordId) as { id: string; employee_code: string; version: number } | undefined;
     if (existingByClient) {
       res.setHeader('X-Idempotent-Replay', 'true');
       res.status(200).json({ id: existingByClient.id, code: existingByClient.employee_code, version: Number(existingByClient.version ?? 1), duplicate: true });
@@ -2289,7 +2290,6 @@ operationsRouter.post('/hr/employees', requirePermission('hr', 'create'), (req, 
     }
   }
   const id = `emp-${crypto.randomUUID().slice(0, 8)}`;
-  const companyId = getActiveCompanyId(req);
   const compTag = companyId === 'default' ? '' : `${companyId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()}-`;
   const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM employees WHERE company_id = ?').get(companyId) as { cnt: number }).cnt);
   let seq = count + 1;
@@ -2297,7 +2297,7 @@ operationsRouter.post('/hr/employees', requirePermission('hr', 'create'), (req, 
   do {
     code = `EMP-${compTag}${String(seq).padStart(3, '0')}`;
     seq += 1;
-  } while (db.prepare('SELECT 1 FROM employees WHERE employee_code = ?').get(code));
+  } while (db.prepare('SELECT 1 FROM employees WHERE company_id = ? AND employee_code = ?').get(companyId, code));
   const now = new Date().toISOString();
   db.prepare(
     `INSERT INTO employees (id, employee_code, full_name, role_title, department, contract_type, phone, email, hire_date, contract_end_date, status, skills, assigned_project, attendance_rate, base_salary_minor, hourly_rate_minor, company_id, version, updated_at, client_record_id)
@@ -2587,8 +2587,8 @@ operationsRouter.post('/assets', requirePermission('assets', 'create'), (req, re
         ? `${prefix}-${String(seq).padStart(3, '0')}`
         : `${prefix}-${companyId.slice(0, 4).toUpperCase()}-${String(seq).padStart(3, '0')}`;
       seq += 1;
-    } while (db.prepare('SELECT 1 FROM assets WHERE code = ?').get(code));
-  } else if (db.prepare('SELECT 1 FROM assets WHERE code = ?').get(code)) {
+    } while (db.prepare('SELECT 1 FROM assets WHERE company_id = ? AND code = ?').get(companyId, code));
+  } else if (db.prepare('SELECT 1 FROM assets WHERE company_id = ? AND code = ?').get(companyId, code)) {
     res.status(409).json({ error: `Le code « ${code} » est déjà utilisé.` });
     return;
   }
@@ -2951,6 +2951,7 @@ function mapNotificationRow(n: Record<string, unknown>) {
 operationsRouter.get('/notifications', requirePermission('notifications', 'view'), (req, res) => {
   const db = getDb();
   const role = req.auth!.user.role;
+  const companyId = getActiveCompanyId(req);
   const includeArchived = req.query.includeArchived === 'true';
   const unreadOnly = req.query.unreadOnly === 'true';
   const categoryFilter = typeof req.query.category === 'string' ? req.query.category.toUpperCase() : '';
@@ -2959,11 +2960,12 @@ operationsRouter.get('/notifications', requirePermission('notifications', 'view'
   const rows = db
     .prepare(
       `SELECT * FROM notifications
-       WHERE ${includeArchived || filter === 'archived' ? '1=1' : 'is_archived = 0'}
+       WHERE company_id = ?
+         AND ${includeArchived || filter === 'archived' ? '1=1' : 'is_archived = 0'}
          AND (recipient_role = 'ALL' OR recipient_role = ? OR ? IN ('OWNER','ADMIN'))
        ORDER BY created_at DESC LIMIT 200`
     )
-    .all(role, role) as Array<Record<string, unknown>>;
+    .all(companyId, role, role) as Array<Record<string, unknown>>;
 
   let items = rows.map(mapNotificationRow);
   const nowIso = new Date().toISOString();
@@ -2997,15 +2999,16 @@ operationsRouter.get('/notifications', requirePermission('notifications', 'view'
 operationsRouter.get('/notifications/unread-count', requirePermission('notifications', 'view'), (req, res) => {
   const db = getDb();
   const role = req.auth!.user.role;
+  const companyId = getActiveCompanyId(req);
   const nowIso = new Date().toISOString();
   const rows = db
     .prepare(
       `SELECT id, linked_module, priority, category, title FROM notifications
-       WHERE is_archived = 0 AND is_read = 0 AND completed_at IS NULL
+       WHERE company_id = ? AND is_archived = 0 AND is_read = 0 AND completed_at IS NULL
          AND (snoozed_until IS NULL OR snoozed_until <= ?)
          AND (recipient_role = 'ALL' OR recipient_role = ? OR ? IN ('OWNER','ADMIN'))`
     )
-    .all(nowIso, role, role) as Array<Record<string, unknown>>;
+    .all(companyId, nowIso, role, role) as Array<Record<string, unknown>>;
   const prefs = loadUserNotificationPrefs(req.auth!.user.id);
   let urgent = 0;
   let matchingPrefs = 0;
@@ -3101,6 +3104,7 @@ operationsRouter.put('/notifications/preferences', requirePermission('notificati
 
 operationsRouter.get('/notifications/deliveries', requirePermission('notifications', 'view'), (req, res) => {
   const db = getDb();
+  const companyId = getActiveCompanyId(req);
   const isAdmin = req.auth!.user.role === 'OWNER' || req.auth!.user.role === 'ADMIN';
   const rows = (
     isAdmin
@@ -3108,19 +3112,20 @@ operationsRouter.get('/notifications/deliveries', requirePermission('notificatio
           .prepare(
             `SELECT d.*, n.title AS notification_title
              FROM notification_deliveries d
-             LEFT JOIN notifications n ON n.id = d.notification_id
+             JOIN notifications n ON n.id = d.notification_id
+             WHERE n.company_id = ?
              ORDER BY d.attempted_at DESC LIMIT 60`
           )
-          .all()
+          .all(companyId)
       : db
           .prepare(
             `SELECT d.*, n.title AS notification_title
              FROM notification_deliveries d
-             LEFT JOIN notifications n ON n.id = d.notification_id
-             WHERE d.user_id = ?
+             JOIN notifications n ON n.id = d.notification_id
+             WHERE n.company_id = ? AND d.user_id = ?
              ORDER BY d.attempted_at DESC LIMIT 60`
           )
-          .all(req.auth!.user.id)
+          .all(companyId, req.auth!.user.id)
   ) as Array<Record<string, unknown>>;
 
   res.json(
@@ -3185,10 +3190,11 @@ operationsRouter.get('/notifications/runs', requirePermission('notifications', '
 operationsRouter.post('/notifications/mark-all-read', requirePermission('notifications', 'edit'), (req, res) => {
   const db = getDb();
   const role = req.auth!.user.role;
+  const companyId = getActiveCompanyId(req);
   const result = db.prepare(
     `UPDATE notifications SET is_read = 1
-     WHERE is_archived = 0 AND is_read = 0 AND (recipient_role = 'ALL' OR recipient_role = ? OR ? IN ('OWNER','ADMIN'))`
-  ).run(role, role);
+     WHERE company_id = ? AND is_archived = 0 AND is_read = 0 AND (recipient_role = 'ALL' OR recipient_role = ? OR ? IN ('OWNER','ADMIN'))`
+  ).run(companyId, role, role);
   res.json({ ok: true, updated: Number(result.changes ?? 0) });
 });
 
@@ -3274,13 +3280,15 @@ operationsRouter.patch('/notifications/rules/:ruleKey', requirePermission('admin
 });
 
 operationsRouter.post('/notifications/run-checks', requirePermission('notifications', 'edit'), (req, res) => {
+  const companyId = getActiveCompanyId(req);
   const result = runMonitoringChecks('manual');
-  logAudit(req.auth!.user.fullName, req.auth!.user.role, 'MONITORING_RUN', 'notifications', 'scheduler', `Contrôle manuel des échéances (${result.inserted} alerte(s) générée(s), ${result.skippedDuplicates} doublon(s) ignoré(s)).`);
+  logAudit(req.auth!.user.fullName, req.auth!.user.role, 'MONITORING_RUN', 'notifications', 'scheduler', `Contrôle manuel des échéances (${result.inserted} alerte(s) générée(s), ${result.skippedDuplicates} doublon(s) ignoré(s)).`, { companyId, sessionId: req.auth?.sessionId });
   res.json({ ok: true, ...result, created: result.inserted, scanned: result.alertsEvaluated });
 });
 
 operationsRouter.patch('/notifications/:id', requirePermission('notifications', 'edit'), (req, res) => {
   const id = String(req.params.id);
+  const companyId = getActiveCompanyId(req);
   const schema = z.object({
     isRead: z.boolean().optional(),
     isArchived: z.boolean().optional(),
@@ -3294,30 +3302,31 @@ operationsRouter.patch('/notifications/:id', requirePermission('notifications', 
     return;
   }
   const db = getDb();
-  const existing = db.prepare('SELECT id FROM notifications WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT id FROM notifications WHERE id = ? AND company_id = ?').get(id, companyId);
   if (!existing) {
     res.status(404).json({ error: 'Notification introuvable.' });
     return;
   }
   const d = parsed.data;
-  if (d.isRead !== undefined) db.prepare('UPDATE notifications SET is_read = ? WHERE id = ?').run(d.isRead ? 1 : 0, id);
-  if (d.isArchived !== undefined) db.prepare('UPDATE notifications SET is_archived = ? WHERE id = ?').run(d.isArchived ? 1 : 0, id);
+  if (d.isRead !== undefined) db.prepare('UPDATE notifications SET is_read = ? WHERE id = ? AND company_id = ?').run(d.isRead ? 1 : 0, id, companyId);
+  if (d.isArchived !== undefined) db.prepare('UPDATE notifications SET is_archived = ? WHERE id = ? AND company_id = ?').run(d.isArchived ? 1 : 0, id, companyId);
 
   let nextSnoozedUntil: string | null | undefined = d.snoozedUntil;
   if (d.snoozeMinutes !== undefined) {
     nextSnoozedUntil = new Date(Date.now() + d.snoozeMinutes * 60_000).toISOString();
   }
   if (nextSnoozedUntil !== undefined) {
-    db.prepare('UPDATE notifications SET snoozed_until = ?, is_read = 0 WHERE id = ?').run(nextSnoozedUntil, id);
+    db.prepare('UPDATE notifications SET snoozed_until = ?, is_read = 0 WHERE id = ? AND company_id = ?').run(nextSnoozedUntil, id, companyId);
   }
   let nextCompletedAt: string | null | undefined = undefined;
   if (d.completed !== undefined) {
     nextCompletedAt = d.completed ? new Date().toISOString() : null;
-    db.prepare('UPDATE notifications SET completed_at = ?, is_read = CASE WHEN ? = 1 THEN 1 ELSE is_read END, snoozed_until = CASE WHEN ? = 1 THEN NULL ELSE snoozed_until END WHERE id = ?').run(
+    db.prepare('UPDATE notifications SET completed_at = ?, is_read = CASE WHEN ? = 1 THEN 1 ELSE is_read END, snoozed_until = CASE WHEN ? = 1 THEN NULL ELSE snoozed_until END WHERE id = ? AND company_id = ?').run(
       nextCompletedAt,
       d.completed ? 1 : 0,
       d.completed ? 1 : 0,
-      id
+      id,
+      companyId
     );
   }
   res.json({ ok: true, id, snoozedUntil: nextSnoozedUntil ?? undefined, completedAt: nextCompletedAt ?? undefined });
@@ -3325,8 +3334,9 @@ operationsRouter.patch('/notifications/:id', requirePermission('notifications', 
 
 operationsRouter.delete('/notifications/:id', requirePermission('notifications', 'edit'), (req, res) => {
   const id = String(req.params.id);
+  const companyId = getActiveCompanyId(req);
   const db = getDb();
-  const existing = db.prepare('SELECT id, title, is_archived FROM notifications WHERE id = ?').get(id) as
+  const existing = db.prepare('SELECT id, title, is_archived FROM notifications WHERE id = ? AND company_id = ?').get(id, companyId) as
     | { id: string; title: string; is_archived: number }
     | undefined;
   if (!existing) {
@@ -3339,8 +3349,8 @@ operationsRouter.delete('/notifications/:id', requirePermission('notifications',
     });
     return;
   }
-  db.prepare('DELETE FROM notifications WHERE id = ?').run(id);
-  logAudit(req.auth!.user.fullName, req.auth!.user.role, 'NOTIFICATION_DELETED', 'notifications', id, `Suppression de la notification « ${existing.title} ».`);
+  db.prepare('DELETE FROM notifications WHERE id = ? AND company_id = ?').run(id, companyId);
+  logAudit(req.auth!.user.fullName, req.auth!.user.role, 'NOTIFICATION_DELETED', 'notifications', id, `Suppression de la notification « ${existing.title} ».`, { companyId, sessionId: req.auth?.sessionId });
   res.json({ deleted: true, id });
 });
 

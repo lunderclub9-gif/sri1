@@ -74,151 +74,160 @@ export function runMonitoringChecks(triggerSource: MonitorTriggerSource = 'manua
       };
     });
 
-    const snapshot: MonitoringSnapshot = {
-      assets: db
-        .prepare('SELECT id, code, name, next_maintenance_date, technical_inspection_date, insurance_expiry FROM assets')
-        .all()
-        .map((a) => ({
-          id: String(a.id),
-          code: String(a.code),
-          name: String(a.name),
-          nextMaintenanceDate: a.next_maintenance_date ? String(a.next_maintenance_date) : null,
-          technicalInspectionDate: a.technical_inspection_date ? String(a.technical_inspection_date) : null,
-          insuranceExpiry: a.insurance_expiry ? String(a.insurance_expiry) : null,
-        })),
-      contracts: db
-        .prepare('SELECT id, reference, title, status, end_date, renewal_notice_days FROM contracts')
-        .all()
-        .map((c) => ({
-          id: String(c.id),
-          reference: String(c.reference),
-          title: String(c.title),
-          status: String(c.status),
-          endDate: String(c.end_date),
-          renewalNoticeDays: Number(c.renewal_notice_days),
-        })),
-      employees: db
-        .prepare('SELECT id, employee_code, full_name, contract_type, contract_end_date, status FROM employees')
-        .all()
-        .map((e) => ({
-          id: String(e.id),
-          employeeCode: String(e.employee_code),
-          fullName: String(e.full_name),
-          contractType: String(e.contract_type),
-          contractEndDate: e.contract_end_date ? String(e.contract_end_date) : null,
-          status: String(e.status),
-        })),
-      documents: db
-        .prepare('SELECT id, title, linked_label, expires_at, is_trashed, access_level FROM documents')
-        .all()
-        .map((d) => ({
-          id: String(d.id),
-          title: String(d.title),
-          linkedLabel: d.linked_label ? String(d.linked_label) : null,
-          expiresAt: d.expires_at ? String(d.expires_at) : null,
-          isTrashed: Number(d.is_trashed) === 1,
-          accessLevel: String(d.access_level),
-        })),
-      stockProducts: db
-        .prepare('SELECT id, sku, name, available_qty, min_qty, unit FROM stock_products')
-        .all()
-        .map((p) => ({
-          id: String(p.id),
-          sku: String(p.sku),
-          name: String(p.name),
-          availableQty: Number(p.available_qty),
-          minQty: Number(p.min_qty),
-          unit: String(p.unit),
-        })),
-      invoices: db
-        .prepare(
-          `SELECT i.id, i.number, i.due_date, i.status, i.total_ttc_minor, i.paid_minor, c.name AS customer_name
-           FROM invoices i JOIN partners c ON c.id = i.customer_id
-           WHERE i.type = 'INVOICE'`
-        )
-        .all()
-        .map((i) => ({
-          id: String(i.id),
-          number: String(i.number),
-          customerName: String(i.customer_name),
-          dueDate: String(i.due_date),
-          status: String(i.status),
-          remainingMinor: Math.max(0, Number(i.total_ttc_minor) - Number(i.paid_minor)),
-        })),
-      tasks: db
-        .prepare('SELECT id, title, status, due_date FROM tasks')
-        .all()
-        .map((t) => ({
-          id: String(t.id),
-          title: String(t.title),
-          status: String(t.status),
-          dueDate: String(t.due_date),
-        })),
-      projects: db
-        .prepare('SELECT id, reference, name, status, due_date, progress_percent FROM projects')
-        .all()
-        .map((p) => ({
-          id: String(p.id),
-          reference: String(p.reference),
-          name: String(p.name),
-          status: String(p.status),
-          dueDate: String(p.due_date),
-          progressPercent: Number(p.progress_percent),
-        })),
-      calendarEvents: db
-        .prepare('SELECT id, title, start_at, location, reminder_minutes FROM calendar_events')
-        .all()
-        .map((ev) => ({
-          id: String(ev.id),
-          title: String(ev.title),
-          startAt: String(ev.start_at),
-          location: String(ev.location || ''),
-          reminderMinutes: Number(ev.reminder_minutes || 30),
-        })),
-      leaveRequests: db
-        .prepare(
-          `SELECT l.id, l.leave_type, l.start_date, l.end_date, l.status, e.full_name AS employee_name
-           FROM leave_requests l JOIN employees e ON e.id = l.employee_id`
-        )
-        .all()
-        .map((l) => ({
-          id: String(l.id),
-          employeeName: String(l.employee_name),
-          leaveType: String(l.leave_type),
-          startDate: String(l.start_date),
-          endDate: String(l.end_date),
-          status: String(l.status),
-        })),
-    };
+    const companies = db
+      .prepare('SELECT id FROM companies WHERE is_active = 1')
+      .all() as Array<{ id: string }>;
+    const companyIds = companies.length > 0 ? companies.map((c) => String(c.id)) : ['default'];
 
-    // Update overdue contracts status automatically (deterministic lifecycle)
-    db.prepare(
-      "UPDATE contracts SET status = 'EXPIRED', updated_at = ? WHERE status = 'ACTIVE' AND end_date < ?"
-    ).run(startedAt, todayIso);
+    for (const companyId of companyIds) {
+      const snapshot: MonitoringSnapshot = {
+        assets: db
+          .prepare('SELECT id, code, name, next_maintenance_date, technical_inspection_date, insurance_expiry FROM assets WHERE company_id = ?')
+          .all(companyId)
+          .map((a) => ({
+            id: String(a.id),
+            code: String(a.code),
+            name: String(a.name),
+            nextMaintenanceDate: a.next_maintenance_date ? String(a.next_maintenance_date) : null,
+            technicalInspectionDate: a.technical_inspection_date ? String(a.technical_inspection_date) : null,
+            insuranceExpiry: a.insurance_expiry ? String(a.insurance_expiry) : null,
+          })),
+        contracts: db
+          .prepare('SELECT id, reference, title, status, end_date, renewal_notice_days FROM contracts WHERE company_id = ?')
+          .all(companyId)
+          .map((c) => ({
+            id: String(c.id),
+            reference: String(c.reference),
+            title: String(c.title),
+            status: String(c.status),
+            endDate: String(c.end_date),
+            renewalNoticeDays: Number(c.renewal_notice_days),
+          })),
+        employees: db
+          .prepare('SELECT id, employee_code, full_name, contract_type, contract_end_date, status FROM employees WHERE company_id = ?')
+          .all(companyId)
+          .map((e) => ({
+            id: String(e.id),
+            employeeCode: String(e.employee_code),
+            fullName: String(e.full_name),
+            contractType: String(e.contract_type),
+            contractEndDate: e.contract_end_date ? String(e.contract_end_date) : null,
+            status: String(e.status),
+          })),
+        documents: db
+          .prepare('SELECT id, title, linked_label, expires_at, is_trashed, access_level FROM documents WHERE company_id = ?')
+          .all(companyId)
+          .map((d) => ({
+            id: String(d.id),
+            title: String(d.title),
+            linkedLabel: d.linked_label ? String(d.linked_label) : null,
+            expiresAt: d.expires_at ? String(d.expires_at) : null,
+            isTrashed: Number(d.is_trashed) === 1,
+            accessLevel: String(d.access_level),
+          })),
+        stockProducts: db
+          .prepare('SELECT id, sku, name, available_qty, min_qty, unit FROM stock_products WHERE company_id = ?')
+          .all(companyId)
+          .map((p) => ({
+            id: String(p.id),
+            sku: String(p.sku),
+            name: String(p.name),
+            availableQty: Number(p.available_qty),
+            minQty: Number(p.min_qty),
+            unit: String(p.unit),
+          })),
+        invoices: db
+          .prepare(
+            `SELECT i.id, i.number, i.due_date, i.status, i.total_ttc_minor, i.paid_minor, c.name AS customer_name
+             FROM invoices i JOIN partners c ON c.id = i.customer_id AND c.company_id = i.company_id
+             WHERE i.company_id = ? AND i.type = 'INVOICE'`
+          )
+          .all(companyId)
+          .map((i) => ({
+            id: String(i.id),
+            number: String(i.number),
+            customerName: String(i.customer_name),
+            dueDate: String(i.due_date),
+            status: String(i.status),
+            remainingMinor: Math.max(0, Number(i.total_ttc_minor) - Number(i.paid_minor)),
+          })),
+        tasks: db
+          .prepare('SELECT id, title, status, due_date FROM tasks WHERE company_id = ?')
+          .all(companyId)
+          .map((t) => ({
+            id: String(t.id),
+            title: String(t.title),
+            status: String(t.status),
+            dueDate: String(t.due_date),
+          })),
+        projects: db
+          .prepare('SELECT id, reference, name, status, due_date, progress_percent FROM projects WHERE company_id = ?')
+          .all(companyId)
+          .map((p) => ({
+            id: String(p.id),
+            reference: String(p.reference),
+            name: String(p.name),
+            status: String(p.status),
+            dueDate: String(p.due_date),
+            progressPercent: Number(p.progress_percent),
+          })),
+        calendarEvents: db
+          .prepare('SELECT id, title, start_at, location, reminder_minutes FROM calendar_events WHERE company_id = ?')
+          .all(companyId)
+          .map((ev) => ({
+            id: String(ev.id),
+            title: String(ev.title),
+            startAt: String(ev.start_at),
+            location: String(ev.location || ''),
+            reminderMinutes: Number(ev.reminder_minutes || 30),
+          })),
+        leaveRequests: db
+          .prepare(
+            `SELECT l.id, l.leave_type, l.start_date, l.end_date, l.status, e.full_name AS employee_name
+             FROM leave_requests l JOIN employees e ON e.id = l.employee_id AND e.company_id = ?
+             WHERE l.company_id = ?`
+          )
+          .all(companyId, companyId)
+          .map((l) => ({
+            id: String(l.id),
+            employeeName: String(l.employee_name),
+            leaveType: String(l.leave_type),
+            startDate: String(l.start_date),
+            endDate: String(l.end_date),
+            status: String(l.status),
+          })),
+      };
 
-    const alerts = evaluateReminderRules(snapshot, rules, todayIso, startedAt);
-    scannedCount = alerts.length;
+      // Update overdue contracts status strictly within this company (deterministic lifecycle)
+      db.prepare(
+        "UPDATE contracts SET status = 'EXPIRED', updated_at = ? WHERE company_id = ? AND status = 'ACTIVE' AND end_date < ?"
+      ).run(startedAt, companyId, todayIso);
 
-    for (const alert of alerts) {
-      const created = createNotification({
-        dedupeKey: alert.dedupeKey,
-        recipientRole: alert.recipientRole,
-        title: alert.title,
-        summary: alert.summary,
-        priority: alert.priority,
-        category: alert.category,
-        ruleKey: alert.ruleKey,
-        eventKey: alert.eventKey,
-        intervalDays: alert.intervalDays,
-        dueDate: alert.dueDate,
-        sensitive: alert.sensitive,
-        linkedModule: alert.linkedModule,
-        linkedId: alert.linkedId,
-      });
-      if (created) {
-        inserted += 1;
-      } else {
-        skippedDuplicates += 1;
+      const alerts = evaluateReminderRules(snapshot, rules, todayIso, startedAt);
+      scannedCount += alerts.length;
+
+      for (const alert of alerts) {
+        const created = createNotification({
+          companyId,
+          dedupeKey: alert.dedupeKey,
+          recipientRole: alert.recipientRole,
+          title: alert.title,
+          summary: alert.summary,
+          priority: alert.priority,
+          category: alert.category,
+          ruleKey: alert.ruleKey,
+          eventKey: alert.eventKey,
+          intervalDays: alert.intervalDays,
+          dueDate: alert.dueDate,
+          sensitive: alert.sensitive,
+          linkedModule: alert.linkedModule,
+          linkedId: alert.linkedId,
+        });
+        if (created) {
+          inserted += 1;
+        } else {
+          skippedDuplicates += 1;
+        }
       }
     }
 
@@ -278,7 +287,23 @@ async function maybeRunAutoBackup(): Promise<void> {
       logAudit('Système', 'SYSTEM', 'AUTO_BACKUP_CREATED', 'backup', entry.fileName, `Sauvegarde automatique vérifiée (${entry.sizeBytes} octets).`);
     }
   } catch (err) {
-    console.error('Échec sauvegarde automatique :', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('Échec sauvegarde automatique :', msg);
+    try {
+      createNotification({
+        companyId: 'default',
+        dedupeKey: `AUTO_BACKUP_FAILED:${new Date().toISOString().slice(0, 10)}`,
+        recipientRole: 'OWNER',
+        title: 'Échec de la sauvegarde automatique',
+        summary: `La sauvegarde automatique a échoué : ${msg.slice(0, 180)}`,
+        priority: 'URGENT',
+        category: 'URGENT',
+        sensitive: true,
+        linkedModule: 'admin',
+      });
+    } catch {
+      // avoid crashing scheduler on alert error
+    }
   }
 }
 

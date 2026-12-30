@@ -117,14 +117,15 @@ function mapConflictRow(r: Record<string, unknown>) {
   };
 }
 
-function nextEmployeeCode(db: ReturnType<typeof getDb>): string {
-  const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM employees').get() as { cnt: number }).cnt);
+function nextEmployeeCode(db: ReturnType<typeof getDb>, companyId: string): string {
+  const count = Number((db.prepare('SELECT COUNT(*) AS cnt FROM employees WHERE company_id = ?').get(companyId) as { cnt: number }).cnt);
+  const compTag = companyId === 'default' ? '' : `${companyId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()}-`;
   let seq = count + 1;
   let code = '';
   do {
-    code = `EMP-${String(seq).padStart(3, '0')}`;
+    code = `EMP-${compTag}${String(seq).padStart(3, '0')}`;
     seq += 1;
-  } while (db.prepare('SELECT 1 FROM employees WHERE employee_code = ?').get(code));
+  } while (db.prepare('SELECT 1 FROM employees WHERE company_id = ? AND employee_code = ?').get(companyId, code));
   return code;
 }
 
@@ -333,8 +334,8 @@ syncRouter.get('/sync/pull', (req, res) => {
       : [];
 
   const assets =
-    !since && hasPermission(role, 'assets', 'view') && companyId === 'default'
-      ? db.prepare('SELECT id, code, name, kind, next_maintenance_date, technical_inspection_date, insurance_expiry FROM assets').all().map((a) => ({
+    !since && hasPermission(role, 'assets', 'view')
+      ? db.prepare('SELECT id, code, name, kind, next_maintenance_date, technical_inspection_date, insurance_expiry FROM assets WHERE company_id = ?').all(companyId).map((a) => ({
           id: String(a.id),
           code: String(a.code),
           name: String(a.name),
@@ -518,7 +519,7 @@ syncRouter.post('/sync/push', (req, res) => {
           responseBody = mapEmployeeRow(existingByClient);
         } else {
           const id = `emp-${crypto.randomUUID().slice(0, 8)}`;
-          const code = nextEmployeeCode(db);
+          const code = nextEmployeeCode(db, companyId);
           db.prepare(
             `INSERT INTO employees (id, company_id, employee_code, full_name, role_title, department, contract_type, phone, email, hire_date, contract_end_date, status, skills, assigned_project, attendance_rate, version, updated_at, client_record_id)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, 100, 1, ?, ?)`
@@ -892,12 +893,12 @@ syncRouter.post('/sync/conflicts/:id/resolve', (req, res) => {
         res.status(403).json({ error: 'Permission RH insuffisante.' });
         return;
       }
-      const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(conflict.entityId) as Record<string, unknown> | undefined;
+      const existing = db.prepare('SELECT * FROM employees WHERE id = ? AND company_id = ?').get(conflict.entityId, companyId) as Record<string, unknown> | undefined;
       if (existing) {
         db.prepare(
           `UPDATE employees
            SET full_name = ?, role_title = ?, department = ?, contract_type = ?, contract_end_date = ?, status = ?, phone = ?, email = ?, skills = ?, assigned_project = ?, version = version + 1, updated_at = ?
-           WHERE id = ?`
+           WHERE id = ? AND company_id = ?`
         ).run(
           String(chosenPayload.fullName ?? existing.full_name).trim(),
           String(chosenPayload.roleTitle ?? existing.role_title).trim(),
@@ -910,7 +911,8 @@ syncRouter.post('/sync/conflicts/:id/resolve', (req, res) => {
           String(chosenPayload.skills ?? existing.skills),
           chosenPayload.assignedProject === null ? null : String(chosenPayload.assignedProject ?? existing.assigned_project ?? '') || null,
           now,
-          conflict.entityId
+          conflict.entityId,
+          companyId
         );
       }
     } else if (conflict.entityType === 'task') {
@@ -918,7 +920,7 @@ syncRouter.post('/sync/conflicts/:id/resolve', (req, res) => {
         res.status(403).json({ error: 'Permission tâches insuffisante.' });
         return;
       }
-      const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(conflict.entityId) as Record<string, unknown> | undefined;
+      const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND company_id = ?').get(conflict.entityId, companyId) as Record<string, unknown> | undefined;
       if (existing && chosenPayload.status) {
         const nextStatus = String(chosenPayload.status) as TaskStatus;
         if (!canTransitionTask(String(existing.status) as TaskStatus, nextStatus)) {
@@ -926,7 +928,7 @@ syncRouter.post('/sync/conflicts/:id/resolve', (req, res) => {
           return;
         }
         const blocker = nextStatus === 'BLOCKED' ? String(chosenPayload.blockerReason || existing.blocker_reason || 'Blocage terrain.') : null;
-        db.prepare('UPDATE tasks SET status = ?, blocker_reason = ?, version = version + 1, updated_at = ? WHERE id = ?').run(nextStatus, blocker, now, conflict.entityId);
+        db.prepare('UPDATE tasks SET status = ?, blocker_reason = ?, version = version + 1, updated_at = ? WHERE id = ? AND company_id = ?').run(nextStatus, blocker, now, conflict.entityId, companyId);
       }
     }
   }

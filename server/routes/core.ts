@@ -985,7 +985,7 @@ coreRouter.post('/projects', requirePermission('projects', 'create'), (req, res)
   do {
     reference = `CH-${year}${companySuffix}-${String(seq).padStart(3, '0')}`;
     seq += 1;
-  } while (db.prepare('SELECT 1 FROM projects WHERE reference = ?').get(reference));
+  } while (db.prepare('SELECT 1 FROM projects WHERE company_id = ? AND reference = ?').get(companyId, reference));
   const now = new Date().toISOString();
 
   db.exec('BEGIN IMMEDIATE;');
@@ -1227,7 +1227,7 @@ coreRouter.post('/partners', requirePermission('crm', 'create'), (req, res) => {
   do {
     code = `${parsed.data.kind === 'CUSTOMER' ? 'CL' : 'FR'}${companySuffix}-${String(count).padStart(3, '0')}`;
     count += 1;
-  } while (db.prepare('SELECT 1 FROM partners WHERE code = ?').get(code));
+  } while (db.prepare('SELECT 1 FROM partners WHERE company_id = ? AND code = ?').get(companyId, code));
   db.prepare(
     `INSERT INTO partners (id, company_id, kind, code, name, sector, contact_name, email, phone, address, tax_id, notes, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`

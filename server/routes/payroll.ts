@@ -487,12 +487,13 @@ payrollRouter.post('/hr/payroll/items/:id/pay', requirePermission('finance', 'cr
 
     // Create linked SALAIRE PAID expense
     const year = new Date().getUTCFullYear();
-    let seq = Number((db.prepare('SELECT COUNT(*) AS cnt FROM expenses').get() as { cnt: number }).cnt) + 1;
+    const compTag = companyId === 'default' ? '' : `${companyId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()}-`;
+    let seq = Number((db.prepare('SELECT COUNT(*) AS cnt FROM expenses WHERE company_id = ?').get(companyId) as { cnt: number }).cnt) + 1;
     let expenseRef = '';
     do {
-      expenseRef = `DEP-${year}-${String(seq).padStart(3, '0')}`;
+      expenseRef = `DEP-${year}-${compTag}${String(seq).padStart(3, '0')}`;
       seq += 1;
-    } while (db.prepare('SELECT 1 FROM expenses WHERE reference = ?').get(expenseRef));
+    } while (db.prepare('SELECT 1 FROM expenses WHERE company_id = ? AND reference = ?').get(companyId, expenseRef));
 
     db.prepare(
       `INSERT INTO expenses (id, reference, category, description, project_id, supplier_id, amount_ht_minor, tva_rate_bps, amount_tva_minor, amount_ttc_minor, expense_date, status, paid_minor, company_id, created_by)

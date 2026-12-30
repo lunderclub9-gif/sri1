@@ -122,6 +122,7 @@ export function verifyBackupIntegrity(fileName: string): {
   valid: boolean;
   tableCount: number;
   projectCount: number;
+  foreignKeyViolations: number;
   sha256: string;
   uploadedFilesChecked: number;
   missingOrCorruptFiles: string[];
@@ -162,13 +163,16 @@ export function verifyBackupIntegrity(fileName: string): {
   let checkOk = false;
   let tableCount = 0;
   let projectCount = 0;
+  let foreignKeyViolations = 0;
   let testDb: DatabaseSync | null = null;
   try {
     testDb = new DatabaseSync(targetPath, { readOnly: true });
     const check = testDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string } | undefined;
+    const fkRows = testDb.prepare('PRAGMA foreign_key_check;').all() as Array<unknown>;
     const tableRow = testDb.prepare("SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type='table'").get() as { cnt: number };
     const projRow = testDb.prepare('SELECT COUNT(*) AS cnt FROM projects').get() as { cnt: number };
     checkOk = check?.integrity_check === 'ok';
+    foreignKeyViolations = fkRows.length;
     tableCount = Number(tableRow?.cnt ?? 0);
     projectCount = Number(projRow?.cnt ?? 0);
   } catch {
@@ -183,12 +187,85 @@ export function verifyBackupIntegrity(fileName: string): {
     }
   }
   return {
-    valid: checkOk && manifestValid && missingOrCorruptFiles.length === 0,
+    valid: checkOk && foreignKeyViolations === 0 && manifestValid && missingOrCorruptFiles.length === 0,
     tableCount,
     projectCount,
+    foreignKeyViolations,
     sha256,
     uploadedFilesChecked,
     missingOrCorruptFiles,
+  };
+}
+
+/**
+ * Performs a non-destructive dry-run restore test into an isolated temporary file
+ * to prove that a backup archive can be opened, passes integrity & FK checks,
+ * and exposes valid row counts for core ERP tables without touching live data.
+ */
+export function testRestoreToTemp(fileName: string): {
+  restorable: boolean;
+  testedAt: string;
+  fileName: string;
+  integrityOk: boolean;
+  foreignKeyViolations: number;
+  tableCount: number;
+  rowCounts: Record<string, number>;
+  uploadedFilesVerified: number;
+  missingOrCorruptFiles: string[];
+} {
+  const { safeName, dbPath: targetPath } = getBackupPaths(fileName);
+  if (!targetPath.startsWith(BACKUP_DIR + path.sep) || !fs.existsSync(targetPath)) {
+    throw new Error('Sauvegarde introuvable');
+  }
+  const verify = verifyBackupIntegrity(safeName);
+  const tempPath = path.join(BACKUP_DIR, `.verify_restore_${crypto.randomUUID().slice(0, 8)}.sqlite`);
+  const rowCounts: Record<string, number> = {};
+  let integrityOk = false;
+  let foreignKeyViolations = verify.foreignKeyViolations;
+  let tableCount = 0;
+
+  try {
+    fs.copyFileSync(targetPath, tempPath);
+    const scratch = new DatabaseSync(tempPath, { enableForeignKeyConstraints: true });
+    try {
+      const check = scratch.prepare('PRAGMA integrity_check;').get() as { integrity_check: string } | undefined;
+      integrityOk = check?.integrity_check === 'ok';
+      const fk = scratch.prepare('PRAGMA foreign_key_check;').all() as Array<unknown>;
+      foreignKeyViolations = fk.length;
+      const tRow = scratch.prepare("SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type='table'").get() as { cnt: number };
+      tableCount = Number(tRow?.cnt ?? 0);
+      for (const tbl of ['companies', 'users', 'partners', 'projects', 'invoices', 'expenses', 'stock_products', 'employees', 'journal_entries']) {
+        try {
+          const r = scratch.prepare(`SELECT COUNT(*) AS cnt FROM ${tbl}`).get() as { cnt: number };
+          rowCounts[tbl] = Number(r?.cnt ?? 0);
+        } catch {
+          rowCounts[tbl] = -1;
+        }
+      }
+    } finally {
+      scratch.close();
+    }
+  } finally {
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+      for (const suffix of ['-wal', '-shm']) {
+        if (fs.existsSync(tempPath + suffix)) fs.unlinkSync(tempPath + suffix);
+      }
+    } catch {
+      // ignore temp cleanup issues
+    }
+  }
+
+  return {
+    restorable: integrityOk && foreignKeyViolations === 0 && verify.valid,
+    testedAt: new Date().toISOString(),
+    fileName: safeName,
+    integrityOk,
+    foreignKeyViolations,
+    tableCount,
+    rowCounts,
+    uploadedFilesVerified: verify.uploadedFilesChecked,
+    missingOrCorruptFiles: verify.missingOrCorruptFiles,
   };
 }
 
@@ -1375,6 +1452,187 @@ function runMigrations(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_commercial_orders_company ON commercial_orders(company_id, created_at DESC);
   `);
+
+  // Phase 1 Hardening: upgrade legacy single-column UNIQUE / PK constraints to composite per-company constraints
+  migrateGlobalUniqueConstraintsToCompanyScoped(db);
+}
+
+/**
+ * Explicit classification of every uniqueness constraint in REVÊTEMENT's database.
+ */
+export const UNIQUE_CONSTRAINT_CLASSIFICATION = {
+  global: [
+    'users.email (unified cross-company/cross-platform sign-in)',
+    'users.username (partial unique index, case-insensitive unified sign-in)',
+    'sessions.token_hash (cryptographic bearer session token)',
+    'sync_operations.idempotency_key (global client retry key)',
+    'backup_records.file_name (physical snapshot archive on disk)',
+    'accounting_accounts.code (shared system SCF reference; future per-company sub-account extension planned)',
+  ],
+  perCompany: [
+    'activities(company_id, activity_key)',
+    'partners(company_id, code)',
+    'projects(company_id, reference)',
+    'invoices(company_id, number)',
+    'expenses(company_id, reference)',
+    'stock_products(company_id, sku)',
+    'purchase_orders(company_id, number)',
+    'employees(company_id, employee_code)',
+    'assets(company_id, code)',
+    'contracts(company_id, reference)',
+    'approvals(company_id, reference)',
+    'journal_entries(company_id, entry_number)',
+    'notifications(company_id, dedupe_key)',
+    'accounting_periods(company_id, code) [PRIMARY KEY]',
+    'company_memberships(user_id, company_id) [PRIMARY KEY]',
+    'bank_reconciled_entries(company_id, source_type, source_id) [PRIMARY KEY]',
+  ],
+  perBranchOrWarehouse: [
+    'stock_warehouse_balances(company_id, product_id, warehouse) [PRIMARY KEY]',
+  ],
+  perUser: [
+    'user_preferences.user_id [PRIMARY KEY]',
+    'user_notification_preferences.user_id [PRIMARY KEY]',
+  ],
+} as const;
+
+interface CompositeUniqueMigrationSpec {
+  table: string;
+  column: string;
+  mode: 'UNIQUE' | 'PRIMARY_KEY';
+}
+
+const COMPOSITE_UNIQUE_SPECS: ReadonlyArray<CompositeUniqueMigrationSpec> = [
+  { table: 'activities', column: 'activity_key', mode: 'UNIQUE' },
+  { table: 'partners', column: 'code', mode: 'UNIQUE' },
+  { table: 'projects', column: 'reference', mode: 'UNIQUE' },
+  { table: 'invoices', column: 'number', mode: 'UNIQUE' },
+  { table: 'expenses', column: 'reference', mode: 'UNIQUE' },
+  { table: 'stock_products', column: 'sku', mode: 'UNIQUE' },
+  { table: 'purchase_orders', column: 'number', mode: 'UNIQUE' },
+  { table: 'employees', column: 'employee_code', mode: 'UNIQUE' },
+  { table: 'assets', column: 'code', mode: 'UNIQUE' },
+  { table: 'contracts', column: 'reference', mode: 'UNIQUE' },
+  { table: 'approvals', column: 'reference', mode: 'UNIQUE' },
+  { table: 'journal_entries', column: 'entry_number', mode: 'UNIQUE' },
+  { table: 'notifications', column: 'dedupe_key', mode: 'UNIQUE' },
+  { table: 'accounting_periods', column: 'code', mode: 'PRIMARY_KEY' },
+];
+
+function hasLegacySingleColumnConstraint(db: DatabaseSync, spec: CompositeUniqueMigrationSpec): boolean {
+  if (spec.mode === 'PRIMARY_KEY') {
+    const cols = db.prepare(`PRAGMA table_info(${spec.table})`).all() as Array<{ name: string; pk: number }>;
+    const pkCols = cols.filter((c) => Number(c.pk) > 0).map((c) => c.name);
+    return pkCols.length === 1 && pkCols[0] === spec.column;
+  }
+  const indexes = db.prepare(`PRAGMA index_list(${spec.table})`).all() as Array<{ name: string; unique: number; origin: string }>;
+  for (const idx of indexes) {
+    if (Number(idx.unique) !== 1) continue;
+    const info = db.prepare(`PRAGMA index_info("${idx.name.replace(/"/g, '""')}")`).all() as Array<{ name: string }>;
+    if (info.length === 1 && info[0]?.name === spec.column) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildRebuiltTableSql(originalSql: string, spec: CompositeUniqueMigrationSpec): string {
+  const newName = `${spec.table}__mt_new`;
+  let sql = originalSql.trim().replace(/;+\s*$/, '');
+  sql = sql.replace(new RegExp(`^CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?["\`]?${spec.table}["\`]?`, 'i'), `CREATE TABLE ${newName}`);
+
+  if (spec.mode === 'PRIMARY_KEY') {
+    const pkPattern = new RegExp(`(\\b${spec.column}\\s+TEXT\\s+)PRIMARY\\s+KEY`, 'i');
+    if (!pkPattern.test(sql)) {
+      throw new Error(`Impossible de localiser PRIMARY KEY sur ${spec.table}.${spec.column}`);
+    }
+    sql = sql.replace(pkPattern, '$1NOT NULL');
+    const closeIdx = sql.lastIndexOf(')');
+    sql = `${sql.slice(0, closeIdx)}, PRIMARY KEY (company_id, ${spec.column}))`;
+  } else {
+    const uniqPattern = new RegExp(`(\\b${spec.column}\\s+TEXT\\s+)UNIQUE(\\s+NOT\\s+NULL)`, 'i');
+    const uniqPatternAlt = new RegExp(`(\\b${spec.column}\\s+TEXT\\s+)NOT\\s+NULL\\s+UNIQUE`, 'i');
+    if (uniqPattern.test(sql)) {
+      sql = sql.replace(uniqPattern, '$1$2');
+    } else if (uniqPatternAlt.test(sql)) {
+      sql = sql.replace(uniqPatternAlt, '$1NOT NULL');
+    } else {
+      throw new Error(`Impossible de localiser UNIQUE sur ${spec.table}.${spec.column}`);
+    }
+    const closeIdx = sql.lastIndexOf(')');
+    sql = `${sql.slice(0, closeIdx)}, UNIQUE (company_id, ${spec.column}))`;
+  }
+  return sql;
+}
+
+function migrateGlobalUniqueConstraintsToCompanyScoped(db: DatabaseSync): void {
+  const pending = COMPOSITE_UNIQUE_SPECS.filter((spec) => hasLegacySingleColumnConstraint(db, spec));
+  if (pending.length === 0) return;
+
+  // If the database already holds real records, take an automatic atomic pre-migration backup on disk.
+  try {
+    const hasRows =
+      Number((db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number }).cnt || 0) > 0 ||
+      Number((db.prepare('SELECT COUNT(*) AS cnt FROM projects').get() as { cnt: number }).cnt || 0) > 0;
+    if (hasRows && fs.existsSync(DB_PATH)) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const snapName = `revetement_pre_migration_mt_${stamp}.sqlite`;
+      const snapPath = path.resolve(BACKUP_DIR, snapName);
+      if (snapPath.startsWith(BACKUP_DIR + path.sep)) {
+        const escaped = snapPath.replace(/'/g, "''");
+        db.exec(`VACUUM INTO '${escaped}';`);
+        const meta = sha256File(snapPath);
+        db.prepare(
+          'INSERT OR IGNORE INTO backup_records (file_name, size_bytes, sha256, created_at) VALUES (?, ?, ?, ?)'
+        ).run(snapName, meta.sizeBytes, meta.sha256, new Date().toISOString());
+      }
+    }
+  } catch (err) {
+    console.warn('[REVÊTEMENT] Pre-migration snapshot skipped:', err instanceof Error ? err.message : err);
+  }
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const spec of pending) {
+      const tableMeta = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(spec.table) as { sql?: string } | undefined;
+      if (!tableMeta?.sql) continue;
+
+      const secondaryIndexes = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL")
+        .all(spec.table) as Array<{ sql: string }>;
+
+      const cols = (db.prepare(`PRAGMA table_info(${spec.table})`).all() as Array<{ name: string }>).map((c) => c.name);
+      if (!cols.includes('company_id')) {
+        throw new Error(`La table ${spec.table} ne possède pas la colonne company_id.`);
+      }
+      const colList = cols.map((c) => `"${c.replace(/"/g, '""')}"`).join(', ');
+      const rebuiltSql = buildRebuiltTableSql(tableMeta.sql, spec);
+
+      db.exec(`DROP TABLE IF EXISTS ${spec.table}__mt_new;`);
+      db.exec(rebuiltSql);
+      db.exec(`INSERT INTO ${spec.table}__mt_new (${colList}) SELECT ${colList} FROM ${spec.table};`);
+      db.exec(`DROP TABLE ${spec.table};`);
+      db.exec(`ALTER TABLE ${spec.table}__mt_new RENAME TO ${spec.table};`);
+
+      for (const idx of secondaryIndexes) {
+        if (idx.sql) db.exec(`${idx.sql};`);
+      }
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    db.exec('PRAGMA foreign_keys = ON;');
+    throw err;
+  }
+  db.exec('PRAGMA foreign_keys = ON;');
+
+  const fkViolations = db.prepare('PRAGMA foreign_key_check;').all() as Array<unknown>;
+  if (fkViolations.length > 0) {
+    console.warn(`[REVÊTEMENT] ${fkViolations.length} foreign key violation(s) detected after multi-tenant constraint migration.`);
+  }
 }
 
 function seedUpgradeDefaults(db: DatabaseSync): void {
@@ -1526,32 +1784,63 @@ export function logAudit(
  * Keeps projects.actual_cost_minor synchronized with real material OUT costs
  * (using movement cost snapshots) and APPROVED/PAID project expenses (HT).
  */
-export function recalculateProjectActualCost(db: DatabaseSync, projectId: string): number {
-  const matRow = db
-    .prepare(
-      `SELECT COALESCE(SUM(ROUND(m.quantity * COALESCE(m.unit_cost_minor, p.unit_cost_minor))), 0) AS cost_minor
-       FROM stock_movements m
-       JOIN stock_products p ON p.id = m.product_id
-       WHERE m.project_id = ? AND m.kind = 'OUT'`
-    )
-    .get(projectId) as { cost_minor: number } | undefined;
-  const expRow = db
-    .prepare(
-      `SELECT COALESCE(SUM(amount_ht_minor), 0) AS ht_minor
-       FROM expenses
-       WHERE project_id = ? AND status IN ('APPROVED','PAID')`
-    )
-    .get(projectId) as { ht_minor: number } | undefined;
+export function recalculateProjectActualCost(db: DatabaseSync, projectId: string, companyId?: string): number {
+  const matRow = (
+    companyId
+      ? db
+          .prepare(
+            `SELECT COALESCE(SUM(ROUND(m.quantity * COALESCE(m.unit_cost_minor, p.unit_cost_minor))), 0) AS cost_minor
+             FROM stock_movements m
+             JOIN stock_products p ON p.id = m.product_id
+             WHERE m.project_id = ? AND m.company_id = ? AND m.kind = 'OUT'`
+          )
+          .get(projectId, companyId)
+      : db
+          .prepare(
+            `SELECT COALESCE(SUM(ROUND(m.quantity * COALESCE(m.unit_cost_minor, p.unit_cost_minor))), 0) AS cost_minor
+             FROM stock_movements m
+             JOIN stock_products p ON p.id = m.product_id
+             WHERE m.project_id = ? AND m.kind = 'OUT'`
+          )
+          .get(projectId)
+  ) as { cost_minor: number } | undefined;
+  const expRow = (
+    companyId
+      ? db
+          .prepare(
+            `SELECT COALESCE(SUM(amount_ht_minor), 0) AS ht_minor
+             FROM expenses
+             WHERE project_id = ? AND company_id = ? AND status IN ('APPROVED','PAID')`
+          )
+          .get(projectId, companyId)
+      : db
+          .prepare(
+            `SELECT COALESCE(SUM(amount_ht_minor), 0) AS ht_minor
+             FROM expenses
+             WHERE project_id = ? AND status IN ('APPROVED','PAID')`
+          )
+          .get(projectId)
+  ) as { ht_minor: number } | undefined;
   const totalMinor = Math.max(0, Math.trunc(Number(matRow?.cost_minor ?? 0)) + Math.trunc(Number(expRow?.ht_minor ?? 0)));
-  db.prepare('UPDATE projects SET actual_cost_minor = ?, updated_at = ? WHERE id = ?').run(
-    totalMinor,
-    new Date().toISOString(),
-    projectId
-  );
+  if (companyId) {
+    db.prepare('UPDATE projects SET actual_cost_minor = ?, updated_at = ? WHERE id = ? AND company_id = ?').run(
+      totalMinor,
+      new Date().toISOString(),
+      projectId,
+      companyId
+    );
+  } else {
+    db.prepare('UPDATE projects SET actual_cost_minor = ?, updated_at = ? WHERE id = ?').run(
+      totalMinor,
+      new Date().toISOString(),
+      projectId
+    );
+  }
   return totalMinor;
 }
 
 export function createNotification(params: {
+  companyId?: string;
   dedupeKey: string;
   recipientRole?: string;
   title: string;
@@ -1567,14 +1856,16 @@ export function createNotification(params: {
   linkedId?: string | null;
 }): boolean {
   const db = getDb();
+  const companyId = params.companyId || 'default';
   const result = db.prepare(
     `INSERT OR IGNORE INTO notifications (
-       id, dedupe_key, recipient_role, title, summary, priority, category, rule_key, event_key, interval_days, due_date,
+       id, company_id, dedupe_key, recipient_role, title, summary, priority, category, rule_key, event_key, interval_days, due_date,
        is_read, is_archived, sensitive, linked_module, linked_id, created_at
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)`
   ).run(
     `ntf-${crypto.randomUUID().slice(0, 8)}`,
+    companyId,
     params.dedupeKey,
     params.recipientRole || 'ALL',
     params.title,

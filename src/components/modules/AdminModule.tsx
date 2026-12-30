@@ -890,6 +890,30 @@ export function AdminModule({
     }
   }
 
+  async function handleTestRestoreBackup(fileName: string) {
+    setVerifyingBackup(fileName);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await apiRequest<{
+        restorable: boolean;
+        tableCount: number;
+        foreignKeyViolations: number;
+        rowCounts: Record<string, number>;
+        uploadedFilesVerified: number;
+      }>(`/api/admin/backups/${encodeURIComponent(fileName)}/test-restore`, { method: 'POST' });
+      const summary = res.restorable
+        ? `Restauration à blanc validée (${res.tableCount} tables, ${res.rowCounts.projects ?? 0} chantier(s), ${res.rowCounts.invoices ?? 0} facture(s), 0 anomalie FK)`
+        : `Échec du test à blanc (${res.foreignKeyViolations} anomalie(s) FK)`;
+      setBackupCheckMap((prev) => ({ ...prev, [fileName]: { valid: res.restorable, summary } }));
+      setMessage(res.restorable ? `${fileName} : ${summary}.` : `Alerte sur ${fileName} : ${summary}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de tester la restauration de cette sauvegarde.');
+    } finally {
+      setVerifyingBackup(null);
+    }
+  }
+
   async function handleSaveCompany(e: React.FormEvent) {
     e.preventDefault();
     if (companyForm.companyName.trim().length < 2) {
@@ -1726,6 +1750,17 @@ export function AdminModule({
                             <ShieldCheck className="h-3.5 w-3.5" />
                             <span>{verifyingBackup === b.fileName ? 'Vérification…' : 'Vérifier'}</span>
                           </Button>
+                          {canManage && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={verifyingBackup === b.fileName}
+                              onClick={() => void handleTestRestoreBackup(b.fileName)}
+                            >
+                              <ClipboardCheck className="h-3.5 w-3.5" />
+                              <span>Test à blanc</span>
+                            </Button>
+                          )}
                           {canManage && (
                             <>
                               <Button
